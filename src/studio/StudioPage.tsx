@@ -11,6 +11,7 @@ import { listLocal, listCloud, loadCloud, loadLocal, listVersions, loadVersion, 
 import { QuotationDialog } from './QuotationDialog'
 import { PlatformList } from './PlatformList'
 import { ArticulationControls, ExteriorImport, ProportionTools } from './ModelTools'
+import { isOptimusStudy } from './optimus-study'
 import { useAuth } from '../lib/auth'
 import { backendConfigured } from '../lib/config'
 import type { Category, Design, FaceKind, Finish, MaterialKind, PlacedPart } from './types'
@@ -64,6 +65,7 @@ export default function StudioPage() {
   const sel = findPart(st.design, st.selected)
   const errors = issues.filter(i => i.severity === 'error').length
   const platform = rootPart(st.design)
+  const referenceStudy = isOptimusStudy(platform?.defId)
   const familyLabel = FAMILIES.find(family => family.id === st.design.family)?.name ?? 'Modular'
   const fitView = () => { setFocus(null); setView(current => ({ name: 'iso', nonce: current.nonce + 1 })) }
   const afterOpening = () => { setLeft(false); setRight(false); setTab('design'); fitView() }
@@ -101,7 +103,8 @@ export default function StudioPage() {
           <button className="btn btn-sm wide-only" onClick={() => { st.newBlank(); setLibrary('parts'); afterOpening() }}>New</button>
           <button className="btn btn-sm wide-only" onClick={st.duplicate}>Duplicate</button>
           <ExportMenu api={api} />
-          <button className="btn btn-primary btn-sm" onClick={() => setDialog('quote')} disabled={!st.design.parts.length}>Request quote</button>
+          <button className="btn btn-primary btn-sm" onClick={() => setDialog('quote')} disabled={!st.design.parts.length || referenceStudy}
+            title={referenceStudy ? 'Quote requests are unavailable for visual reference studies' : undefined}>Request quote</button>
         </div>
       </header>
 
@@ -148,7 +151,7 @@ export default function StudioPage() {
           {tab === 'check' && <CheckPanel issues={issues} totals={totals} onQuote={() => setDialog('quote')} />}
         </aside>
       </div>
-      {dialog === 'quote' && <QuotationDialog onClose={() => setDialog(null)} />}
+      {dialog === 'quote' && !referenceStudy && <QuotationDialog onClose={() => setDialog(null)} />}
       {dialog === 'open' && <OpenDialog onClose={() => setDialog(null)} onVersions={() => setDialog('versions')} />}
       {dialog === 'templates' && <TemplatesDialog onClose={() => setDialog(null)} onOpen={() => { setDialog(null); afterOpening() }} />}
       {dialog === 'versions' && <VersionsDialog onClose={() => setDialog(null)} />}
@@ -218,8 +221,11 @@ const FINISHES: { label: string; values: Pick<Design['global'], 'bodyColor' | 'a
 
 function DesignPanel() {
   const st = useStudio(); const d = st.design; const g = d.global
-  const isH1 = rootPart(d)?.defId === 'h1-torso'
+  const rootId = rootPart(d)?.defId
+  const referenceStudy = isOptimusStudy(rootId)
+  const isH1 = rootId === 'h1-torso' || referenceStudy
   const hands = isH1 ? d.parts.filter(part => part.socketId === 'wrist' && getPart(part.defId).category === 'hand') : []
+  const handId = referenceStudy ? 'gen3-hand' : 'h1-hand'
   const renderTree = (parent: string | null): React.ReactElement[] => children(d, parent).map(part => {
     const nested = renderTree(part.uid)
     return <li key={part.uid}><button className={`tree-item ${st.selected === part.uid ? 'on' : ''}`} onClick={() => st.select(part.uid)}>
@@ -228,6 +234,7 @@ function DesignPanel() {
   })
   return (
     <div className="pad stack">
+      {referenceStudy && <p className="notice small">Independent visual study of published Optimus renders. For modelling and comparison.</p>}
       {d.parts.length > 0 && <div className="studio-summary"><span>Mobility</span><strong>{mobilityOf(d)}</strong><span>Components</span><strong>{d.parts.length}</strong></div>}
       <section className="studio-config-section">
         <h3>Exterior finish</h3>
@@ -243,13 +250,14 @@ function DesignPanel() {
       {hands.length > 0 && <section className="studio-config-section">
         <h3>End effectors</h3>
         <div className="studio-finish-grid end-effectors" role="group" aria-label="End effector options">
-          {[['h1-hand', 'Five-finger hands'], ['hand-gripper', 'Parallel grippers']].map(([id, label]) => (
+          {[[handId, 'Five-finger hands'], ['hand-gripper', 'Parallel grippers']].map(([id, label]) => (
             <button key={id} aria-pressed={hands.every(hand => hand.defId === id)}
               onClick={() => st.replaceGroup(hands.map(hand => hand.uid), id)}>{label}</button>
           ))}
         </div>
       </section>}
       {isH1 && <ProportionTools />}
+      {rootId === 'h1-torso' && <Link className="btn btn-sm" to="/studio?template=optimus-gen3-study">Open Optimus Gen 3 study</Link>}
       <details className="studio-detail"><summary>Advanced appearance</summary>
       <div className="stack">
       <label className="field"><span>Robot family</span><select value={d.family} onChange={e => st.setFamily(e.target.value)}>{FAMILIES.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
@@ -327,7 +335,7 @@ function CheckPanel({ issues, totals, onQuote }: { issues: ReturnType<typeof val
       <dl className="specs"><dt>Components</dt><dd>{totals.partCount}</dd><dt>Weight</dt><dd>{totals.weightG === null ? 'Pending verification' : `${totals.weightG} g`}</dd><dt>Power</dt><dd>{totals.powerW === null ? 'Pending verification' : `${totals.powerW} W`}</dd><dt>Dimensions</dt><dd>Pending verification</dd></dl>
       <p className="small muted">{totals.note}</p>
       <p className="notice small">{ENGINEERING_NOTICE}</p>
-      <button className="btn btn-primary" onClick={onQuote} disabled={!totals.partCount}>Request engineering quotation</button>
+      {!isOptimusStudy(rootPart(st.design)?.defId) && <button className="btn btn-primary" onClick={onQuote} disabled={!totals.partCount}>Request engineering quotation</button>}
     </div>
   )
 }

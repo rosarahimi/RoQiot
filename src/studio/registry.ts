@@ -1,5 +1,6 @@
 import type { Category, PartDef, Primitive, Socket, Vec3, CapabilityId } from './types'
 import { HUMANOID_PARTS } from './humanoid'
+import { OPTIMUS_STUDY_PARTS } from './optimus-study'
 
 const P = (shape: Primitive['shape'], size: number[], role: Primitive['role'] = 'body', pos?: Vec3, rot?: Vec3, internal = false): Primitive => ({ shape, size, role, pos, rot, internal })
 const S = (id: string, type: Socket['type'], pos: Vec3, rot?: Vec3): Socket => ({ id, type, pos, rot })
@@ -9,6 +10,7 @@ const def = (d: Omit<PartDef, 'scaleRange' | 'families' | 'sockets'> & Partial<P
 const PI2 = Math.PI / 2
 export const PARTS: PartDef[] = [
   ...HUMANOID_PARTS,
+  ...OPTIMUS_STUDY_PARTS,
   // ───────── Bodies / chassis (roots)
   def({ id: 'body-torso', name: 'Torso — humanoid', category: 'body', attach: [], description: 'Upright torso with shoulder, hip, neck and core bays.',
     prims: [P('box', [1.1, 1.5, 0.7], 'body', [0, 0.75, 0]), P('box', [0.7, 0.5, 0.05], 'accent', [0, 0.95, 0.36]), P('cylinder', [0.16, 0.16, 0.12], 'dark', [0, 1.55, 0])],

@@ -7,6 +7,7 @@ import { H1_NOMINAL_HEIGHT_MM, jointRotation, linkRotation } from './articulatio
 import { getPart } from './registry'
 import { children, compatibleSockets, descendants, geometryScale, rootPart, scaledSocketPos, worldMatrices } from './design'
 import { fittedShell, isExterior } from './custom-shell'
+import { isOptimusStudy } from './optimus-study'
 import { darkMaterial, disposeResources, faceTexture, geometryFor, glassMaterial, materialFor, visorMaterial, QUALITY, type Highlight, type Quality } from './resources'
 import type { Design, PartLink, PlacedPart, Primitive } from './types'
 
@@ -175,7 +176,8 @@ function Rig({ view, ortho, apiRef, design, controlsRef, bounds, modelRef, focus
       const assembly = model.clone(true)
       const posedBounds = new THREE.Box3().setFromObject(assembly, true)
       assembly.position.y = posedBounds.isEmpty() ? 0 : -posedBounds.min.y
-      const height = design.global.nominalHeightMm ?? (rootPart(design)?.defId === 'h1-torso' ? H1_NOMINAL_HEIGHT_MM : undefined)
+      const rootId = rootPart(design)?.defId
+      const height = design.global.nominalHeightMm ?? (rootId === 'h1-torso' || isOptimusStudy(rootId) ? H1_NOMINAL_HEIGHT_MM : undefined)
       if (height) {
         const neutral = { ...design, parts: design.parts.map(part => ({ ...part, pitch: 0, yaw: 0, roll: 0, controls: undefined })) }
         const neutralHeight = modelBounds(neutral).getSize(new THREE.Vector3()).y

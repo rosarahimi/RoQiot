@@ -5,7 +5,7 @@ import type { Design } from './types'
 type Step = [key: string, defId: string, parentKey: string | null, socketId: string | null]
 type Template = { name: string; family: string; steps: Step[]; appearance?: Partial<Design['global']> }
 
-function humanoidTemplate(name: string, hand: string, appearance: Template['appearance']): Template {
+function humanoidTemplate(name: string, hand: string, appearance: Template['appearance'], prefix = 'h1'): Template {
   const steps: Step[] = [
     ['b', 'h1-torso', null, null], ['h', 'h1-head', 'b', 'neck'],
     ['bat', 'battery-pack', 'b', 'core-1'], ['ctl', 'controller-main', 'b', 'core-2'], ['mot', 'motor-drive', 'b', 'core-3'],
@@ -20,12 +20,16 @@ function humanoidTemplate(name: string, hand: string, appearance: Template['appe
       [`foot-${side}`, 'h1-foot', `shin-${side}`, 'ankle'],
     )
   }
-  return { name, family: 'humanoid', appearance: { nominalHeightMm: H1_NOMINAL_HEIGHT_MM, ...appearance }, steps }
+  return { name, family: 'humanoid', appearance: { nominalHeightMm: H1_NOMINAL_HEIGHT_MM, ...appearance },
+    steps: steps.map(([key, part, parent, socket]) => [key, part.replace(/^h1-/, `${prefix}-`), parent, socket]),
+  }
 }
 
 const TEMPLATES: Record<string, Template> = {
   humanoid: humanoidTemplate('ROQIOT humanoid platform · H1', 'h1-hand',
     { bodyColor: '#D9DCE6', accentColor: '#9100EA', material: 'ceramic', face: 'off' }),
+  'optimus-gen3-study': humanoidTemplate('Optimus Gen 3 · H1 reference study', 'h1-hand',
+    { bodyColor: '#BFA781', accentColor: '#DDD5C5', material: 'aluminium', finish: 'satin', face: 'off' }, 'gen3'),
   'humanoid-industrial': humanoidTemplate('ROQIOT humanoid · Industrial gripper', 'hand-gripper',
     { bodyColor: '#8A92A6', accentColor: '#F2A33A', material: 'aluminium', face: 'off' }),
   desktop: { name: 'Desktop companion (template)', family: 'desktop', steps: [

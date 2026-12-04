@@ -34,7 +34,7 @@ export function ProportionTools() {
         <small>Controls GLB scale in metres.</small>
       </label>
       {proportions.map(group => {
-        const parts = design.parts.filter(part => group.parts.some(id => id === part.defId))
+        const parts = design.parts.filter(part => group.parts.some(id => id === part.defId.replace(/^gen3-/, 'h1-')))
         if (!parts.length) return null
         const scale = parts[0].scale[group.axis]
         const mixed = parts.some(part => part.scale[group.axis] !== scale)

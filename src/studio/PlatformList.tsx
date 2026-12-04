@@ -5,6 +5,7 @@ import { buildTemplate } from './templates'
 
 const platforms = [
   { id: 'humanoid', root: 'h1-torso', image: 'humanoid-programme', name: 'H1 Humanoid', type: 'Biped · research platform' },
+  { id: 'optimus-gen3-study', root: 'gen3-torso', image: 'optimus-gen3-study', name: 'Optimus Gen 3 study', type: 'Independent visual reference' },
   { id: 'quadruped', root: 'body-quad', image: 'quadruped-study', name: 'Quadruped', type: 'Four-legged · research platform' },
   { id: 'rover', root: 'chassis-rover', image: 'edu-rover', name: 'Wheeled Rover', type: 'Four-wheel · education' },
   { id: 'desktop', root: 'body-capsule', image: 'desktop-companion', name: 'Desktop Companion', type: 'Compact · interaction' },
