@@ -4,6 +4,7 @@ import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import { useSeo } from '../lib/seo'
 import { STATUSES } from './shared'
+import StaffRecordForm, { STAFF_FORMS } from '../components/StaffRecordForm'
 
 type Row = Record<string, any>
 const INQUIRY_STATUSES = { new: 'New', in_review: 'In review', replied: 'Replied', closed: 'Closed' }
@@ -14,7 +15,7 @@ const SECTIONS: Section[] = [
   { id: 'orders', label: 'Orders', table: 'orders', cols: 'id,reference,status,owner_id,created_at', status: true },
   { id: 'support', label: 'Support requests', table: 'support_requests', cols: 'id,subject,body,status,created_at' },
   { id: 'inquiries', label: 'Contact inquiries', table: 'contact_inquiries', cols: 'id,kind,name,email,phone,topic,message,status,created_at', status: true },
-  { id: 'products', label: 'Products', table: 'products', cols: 'id,slug,name,category,status,summary,published', editable: true, template: { slug: '', name: '', category: 'custom', status: 'concept', summary: '', published: false } },
+  { id: 'products', label: 'Products', table: 'products', cols: 'id,slug,name,category,status,summary,specs,published', editable: true, template: { slug: '', name: '', category: 'custom', status: 'concept', summary: '', published: false } },
   { id: 'categories', label: 'Categories', table: 'robot_categories', cols: 'id,slug,name,description', editable: true, template: { slug: '', name: '', description: '' }, order: 'name' },
   { id: 'components', label: 'Robot components', table: 'robot_components', cols: 'id,def_id,name,category,verified,spec', editable: true, template: { def_id: '', name: '', category: '', verified: false, spec: {} }, order: 'name' },
   { id: 'compat', label: 'Compatibility rules', table: 'compatibility_rules', cols: 'id,rule_key,severity,description,config', editable: true, template: { rule_key: '', severity: 'error', description: '', config: {} }, order: 'rule_key' },
@@ -42,6 +43,7 @@ export default function Admin() {
 
 function SectionView({ sec, isAdmin }: { sec: Section; isAdmin: boolean }) {
   const inquiries = sec.id === 'inquiries'
+  const formKind = STAFF_FORMS.find(kind => kind === sec.id)
   const [detail, setDetail] = useState<Row | null>(null)
   const [pendingStatus, setPendingStatus] = useState<string | null>(null)
   const [rows, setRows] = useState<Row[] | null>(null); const [err, setErr] = useState(''); const [edit, setEdit] = useState<{ row: Row | null; text: string } | null>(null); const [page, setPage] = useState(0)
@@ -67,7 +69,7 @@ function SectionView({ sec, isAdmin }: { sec: Section; isAdmin: boolean }) {
     } catch { setErr('Invalid JSON.') }
   }
   const remove = async (row: Row) => { if (!isAdmin || !confirm('Delete this record?')) return; const { error } = await supabase!.from(sec.table).delete().eq(pk, row[pk]); error ? setErr(error.message) : void load() }
-  const cols = sec.cols.split(',').filter(column => !inquiries || !['message', 'phone', 'id'].includes(column))
+  const cols = sec.cols.split(',').filter(column => column !== 'specs').filter(column => !inquiries || !['message', 'phone', 'id'].includes(column))
   const statusOptions = inquiries ? INQUIRY_STATUSES : STATUSES
   return (
     <section aria-label={sec.label}><div className="row between"><h2>{sec.label}</h2>{sec.editable && <button className="btn btn-primary btn-sm" onClick={() => setEdit({ row: null, text: JSON.stringify(sec.template ?? {}, null, 2) })}>New</button>}</div>
@@ -83,6 +85,16 @@ function SectionView({ sec, isAdmin }: { sec: Section; isAdmin: boolean }) {
         <p className="muted">Reference: <code>{detail.id}</code></p>
         <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{detail.message}</p>
       </section>}
-      {edit && <div className="modal-back" role="dialog" aria-modal="true"><div className="modal"><h3>{edit.row ? 'Edit record' : 'New record'}</h3><textarea className="code" rows={16} value={edit.text} onChange={e => setEdit({ ...edit, text: e.target.value })} aria-label="Record JSON" /><div className="row"><button className="btn btn-primary" onClick={saveJson}>Save</button><button className="btn" onClick={() => setEdit(null)}>Cancel</button></div></div></div>}
+      {edit && formKind && <StaffRecordForm kind={formKind} record={edit.row ?? sec.template ?? {}} close={() => setEdit(null)} save={async values => {
+        let query = edit.row
+          ? supabase!.from(sec.table).update(values).eq(pk, edit.row[pk])
+          : supabase!.from(sec.table).insert(values)
+        if (formKind === 'quotations' && edit.row) query = query.is('customer_decision', null)
+        const { data, error } = await query.select(pk).maybeSingle()
+        if (error || !data) throw new Error(error?.message ?? 'This record could not be saved.')
+        setEdit(null)
+        await load()
+      }} />}
+      {edit && !formKind && <div className="modal-back" role="dialog" aria-modal="true"><div className="modal"><h3>{edit.row ? 'Edit record' : 'New record'}</h3><textarea className="code" rows={16} value={edit.text} onChange={e => setEdit({ ...edit, text: e.target.value })} aria-label="Record JSON" /><div className="row"><button className="btn btn-primary" onClick={saveJson}>Save</button><button className="btn" onClick={() => setEdit(null)}>Cancel</button></div></div></div>}
     </section>)
 }

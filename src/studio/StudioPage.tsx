@@ -179,7 +179,7 @@ function PartPanel({ part }: { part: PlacedPart }) {
   return (
     <div className="pad stack">
       <h3>{def.name}</h3><p className="small muted">{CATEGORY_LABEL[def.category]} · {def.description}</p>
-      <fieldset className="field"><legend>Visual size (engineering limits {def.scaleRange[0]}–{def.scaleRange[1]}×)</legend>
+      <fieldset className="field"><legend>Visual scale (model range {def.scaleRange[0]}–{def.scaleRange[1]}×)</legend>
         <label className="check"><input type="checkbox" checked={lock} onChange={e => setLock(e.target.checked)} /><span>Keep proportions</span></label>
         {(['X', 'Y', 'Z'] as const).map((a, i) => <label key={a} className="slider"><span>{a}</span><input type="range" min={def.scaleRange[0]} max={def.scaleRange[1]} step={0.02} value={part.scale[i]} onChange={e => setS(i, +e.target.value)} /><output>{part.scale[i].toFixed(2)}×</output></label>)}
       </fieldset>
