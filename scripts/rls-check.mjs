@@ -15,7 +15,7 @@ console.log('migration applied')
 const a = (await db.query(`insert into auth.users(email) values ('a@x.com') returning id`)).rows[0].id
 const b = (await db.query(`insert into auth.users(email) values ('b@x.com') returning id`)).rows[0].id
 console.log('roles', (await db.query(`select role from user_roles where user_id='${a}'`)).rows)
-await db.exec(`create role app_user nologin; grant usage on schema public to app_user; grant all on all tables in schema public to app_user; grant usage on schema auth to app_user; grant execute on all functions in schema public to app_user; grant execute on function auth.uid() to app_user;`)
+await db.exec(`create role app_user nologin; grant authenticated to app_user; grant usage on schema public to app_user; grant all on all tables in schema public to app_user; grant usage on schema auth to app_user; grant execute on all functions in schema public to app_user; grant execute on function auth.uid() to app_user;`)
 const as = async (u, sql) => { await db.exec(`set role app_user; select set_config('request.jwt.uid','${u}',false)`); try { const r = await db.query(sql); return r.rows } catch (e) { return 'ERR: ' + e.message } finally { await db.exec('reset role') } }
 import assert from 'node:assert/strict'
 const did = crypto.randomUUID()
@@ -65,5 +65,13 @@ await asRole('authenticated', b, `update public.quotations set status='published
 assert.deepEqual(await asRole('authenticated', a, 'select id from public.quotations'), [{id:quoteId}])
 await asRole('authenticated', a, `select public.respond_to_quotation('${quoteId}','approved')`)
 assert.deepEqual((await db.query('select customer_decision from public.quotations')).rows, [{customer_decision:'approved'}])
+await assert.rejects(() => asRole('anon', '', `select public.respond_to_quotation('${quoteId}','declined')`), {code:'42501'})
+assert.equal((await db.query(`select has_function_privilege('anon','roqiot_private.handle_new_user()','execute') as allowed`)).rows[0].allowed, false)
+assert.equal((await db.query(`select has_function_privilege('authenticated','roqiot_private.handle_new_user()','execute') as allowed`)).rows[0].allowed, false)
+assert.equal((await db.query(`select count(*)::int as n from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.prosecdef`)).rows[0].n, 0)
+await db.exec(`insert into public.products (slug,name,category,published) values ('public-robot','Public Robot','desktop',true),('private-robot','Private Robot','desktop',false)`)
+assert.deepEqual(await asRole('anon', '', `select slug from public.products order by slug`), [{slug:'public-robot'}])
+assert.deepEqual(await asRole('authenticated', a, `select slug from public.products order by slug`), [{slug:'public-robot'}])
+assert.deepEqual(await asRole('authenticated', b, `select slug from public.products order by slug`), [{slug:'private-robot'},{slug:'public-robot'}])
 console.log('Verified inquiry and quotation checks passed')
 await db.close()
