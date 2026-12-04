@@ -1,8 +1,8 @@
 export type Vec3 = [number, number, number]
-export type SocketType = 'neck' | 'shoulder' | 'hip' | 'wrist' | 'wheel' | 'track' | 'sensor' | 'top' | 'face' | 'core' | 'decor'
+export type SocketType = 'neck' | 'shoulder' | 'elbow' | 'hip' | 'knee' | 'ankle' | 'wrist' | 'wheel' | 'track' | 'sensor' | 'top' | 'face' | 'core' | 'decor'
 export type Category = 'body' | 'head' | 'arm' | 'hand' | 'leg' | 'wheel' | 'track' | 'camera' | 'sensor' | 'display' | 'speaker' | 'microphone' | 'antenna' | 'battery' | 'controller' | 'motor' | 'decor'
-export type Role = 'body' | 'accent' | 'dark' | 'glass' | 'emissive'
-export type Shape = 'box' | 'cylinder' | 'sphere' | 'capsule' | 'cone' | 'torus' | 'plane'
+export type Role = 'body' | 'accent' | 'dark' | 'glass' | 'visor' | 'emissive'
+export type Shape = 'box' | 'rounded' | 'shell' | 'cylinder' | 'sphere' | 'capsule' | 'cone' | 'torus' | 'plane'
 
 export interface Primitive { shape: Shape; size: number[]; pos?: Vec3; rot?: Vec3; role: Role; internal?: boolean }
 export interface Socket { id: string; type: SocketType; pos: Vec3; rot?: Vec3 }
@@ -21,6 +21,8 @@ export interface PartDef {
   sockets: Socket[]
   scaleRange: [number, number]
   families: string[]
+  /** Use the mirrored mesh on the opposite side of an assembly. */
+  handed?: boolean
   spec?: VerifiedSpec
   /** optional optimised GLB (lazy loaded). Procedural primitives are used when absent. */
   glb?: string
@@ -32,6 +34,7 @@ export interface PlacedPart {
   parentUid: string | null
   socketId: string | null
   scale: Vec3
+  pitch?: number
   color?: string
   material?: MaterialKind
   finish?: Finish

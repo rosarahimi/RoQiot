@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import { addPart, newDesign, removePart, replacePart, rootPart, compatibleSockets, isValidDesign, duplicateDesign, mobilityOf, updatePart } from '../studio/design'
+import { addPart, newDesign, removePart, replacePart, rootPart, compatibleSockets, isValidDesign, duplicateDesign, mobilityOf, updatePart, geometryScale, oppositePart, worldMatrices } from '../studio/design'
 import { validateDesign, computeTotals, hasBlockingErrors } from '../studio/compat'
 import { buildTemplate, TEMPLATE_IDS } from '../studio/templates'
 import { PARTS } from '../studio/registry'
@@ -64,6 +64,22 @@ describe('templates & registry integrity', () => {
   it('every part has unique id, sockets reference valid types, and no invented specs', () => {
     expect(new Set(PARTS.map(p => p.id)).size).toBe(PARTS.length)
     PARTS.forEach(p => { expect(p.prims.length).toBeGreaterThan(0); expect(p.spec).toBeUndefined() })
+  })
+  it('renders mirrored hands and moves their mounting points when both elbows are posed', () => {
+    const design = buildTemplate('humanoid')!
+    const elbow = design.parts.find(p => p.defId === 'h1-forearm')!
+    const otherElbow = oppositePart(design, elbow)!
+    const hand = design.parts.find(p => p.parentUid === elbow.uid)!
+    const otherHand = oppositePart(design, hand)!
+    expect(geometryScale(design, hand)[0]).toBe(1)
+    expect(geometryScale(design, otherHand)[0]).toBe(-1)
+    const posed = updatePart(design, elbow.uid, { pitch: -45 }, true)
+    expect(posed.parts.find(p => p.uid === otherElbow.uid)?.pitch).toBe(-45)
+    expect(worldMatrices(posed).get(hand.uid)?.elements[14]).toBeGreaterThan(
+      worldMatrices(design).get(hand.uid)!.elements[14],
+    )
+    expect(hasBlockingErrors(validateDesign(posed))).toBe(false)
+    expect(validateDesign(removePart(design, elbow.uid)).map(issue => issue.code)).toContain('incomplete-limb')
   })
 })
 

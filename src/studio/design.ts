@@ -15,6 +15,39 @@ export const rootPart = (d: Design) => d.parts.find(p => p.parentUid === null)
 export const findPart = (d: Design, id: string | null) => (id ? d.parts.find(p => p.uid === id) : undefined)
 export const scaledSocketPos = (s: Socket, scale: Vec3): Vec3 => [s.pos[0] * scale[0], s.pos[1] * scale[1], s.pos[2] * scale[2]]
 
+export function jointRange(d: Design, part: PlacedPart): [number, number] | undefined {
+  const parent = findPart(d, part.parentUid)
+  if (!parent || !getPart(parent.defId).families.includes('humanoid')) return
+  const type = getPart(parent.defId).sockets.find(s => s.id === part.socketId)?.type
+  switch (type) {
+    case 'shoulder': return [-80, 65]
+    case 'elbow': return [-105, 0]
+    case 'hip': return [-45, 45]
+    case 'knee': return [0, 100]
+    case 'ankle': return [-25, 25]
+  }
+}
+
+export function geometryScale(d: Design, part: PlacedPart): Vec3 {
+  if (!getPart(part.defId).handed) return part.scale
+  for (let node: PlacedPart | undefined = part; node; node = findPart(d, node.parentUid)) {
+    if (node.socketId?.endsWith('-r')) return [-part.scale[0], part.scale[1], part.scale[2]]
+    if (node.socketId?.endsWith('-l')) break
+  }
+  return part.scale
+}
+
+export function oppositePart(d: Design, part: PlacedPart): PlacedPart | undefined {
+  if (!part.socketId) return
+  if (/-(?:[fr])?[lr]$/.test(part.socketId)) {
+    const socket = part.socketId.slice(0, -1) + (part.socketId.endsWith('l') ? 'r' : 'l')
+    return children(d, part.parentUid).find(p => p.socketId === socket)
+  }
+  const parent = findPart(d, part.parentUid)
+  const opposite = parent && oppositePart(d, parent)
+  return opposite && children(d, opposite.uid).find(p => p.socketId === part.socketId)
+}
+
 export function occupiedSockets(d: Design, partUid: string): Set<string> {
   return new Set(d.parts.filter(p => p.parentUid === partUid && p.socketId).map(p => p.socketId!))
 }
@@ -34,6 +67,7 @@ export function worldMatrices(d: Design): Map<string, THREE.Matrix4> {
         m.multiply(new THREE.Matrix4().compose(new THREE.Vector3(...sp), new THREE.Quaternion().setFromEuler(new THREE.Euler(...(sock.rot ?? [0, 0, 0]))), new THREE.Vector3(1, 1, 1)))
       }
     }
+    if (p.pitch) m.multiply(new THREE.Matrix4().makeRotationX(THREE.MathUtils.degToRad(p.pitch)))
     out.set(p.uid, m)
     children(d, p.uid).forEach(c => walk(c, m))
   }
@@ -128,8 +162,19 @@ export function replacePart(d: Design, id: string, newDefId: string): EditResult
 export const clampScale = (def: { scaleRange: [number, number] }, s: Vec3): Vec3 =>
   s.map(v => Math.min(def.scaleRange[1], Math.max(def.scaleRange[0], v))) as Vec3
 
-export function updatePart(d: Design, id: string, patch: Partial<Pick<PlacedPart, 'scale' | 'color' | 'material' | 'finish'>>): Design {
-  return touch({ ...d, parts: d.parts.map(p => p.uid === id ? { ...p, ...patch, scale: patch.scale ? clampScale(getPart(p.defId), patch.scale) : p.scale } : p) })
+export type PartPatch = Partial<Pick<PlacedPart, 'scale' | 'pitch' | 'color' | 'material' | 'finish'>>
+
+export function updatePart(d: Design, id: string, patch: PartPatch, mirror = false): Design {
+  const part = findPart(d, id)
+  if (!part) return d
+  const opposite = mirror ? oppositePart(d, part) : undefined
+  const parts = d.parts.map(p => {
+    if (p.uid !== id && p.uid !== opposite?.uid) return p
+    const pitchRange = jointRange(d, p)
+    const pitch = patch.pitch === undefined ? p.pitch : pitchRange && THREE.MathUtils.clamp(patch.pitch, ...pitchRange)
+    return { ...p, ...patch, pitch, scale: patch.scale ? clampScale(getPart(p.defId), patch.scale) : p.scale }
+  })
+  return touch({ ...d, parts })
 }
 
 export function duplicateDesign(d: Design, name?: string): Design {
@@ -150,7 +195,7 @@ export function isValidDesign(x: unknown): x is Design {
   const d = x as Design
   if (!d || d.schema !== 1 || typeof d.id !== 'string' || !Array.isArray(d.parts) || !d.global || !d.meta) return false
   const ids = new Set(d.parts.map(p => p.uid))
-  return d.parts.every(p => typeof p.uid === 'string' && PARTS.some(def => def.id === p.defId) && (p.parentUid === null || ids.has(p.parentUid)) && Array.isArray(p.scale) && p.scale.length === 3)
+  return d.parts.every(p => typeof p.uid === 'string' && PARTS.some(def => def.id === p.defId) && (p.parentUid === null || ids.has(p.parentUid)) && Array.isArray(p.scale) && p.scale.length === 3 && (p.pitch === undefined || Number.isFinite(p.pitch)))
 }
 
 export function exportComponentList(d: Design): string {

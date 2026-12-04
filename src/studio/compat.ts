@@ -1,5 +1,5 @@
 import { CAPABILITIES, getPart } from './registry'
-import { mobilityOf, rootPart } from './design'
+import { children, mobilityOf, rootPart } from './design'
 import type { Design, Issue, Category } from './types'
 
 export const ENGINEERING_NOTICE = 'A visual assembly does not guarantee manufacturability. Every design must pass ROQIOT engineering, electrical, mechanical and safety review before any manufacturing.'
@@ -9,20 +9,25 @@ export function validateDesign(d: Design): Issue[] {
   const cats = d.parts.map(p => getPart(p.defId).category)
   const has = (c: Category) => cats.includes(c)
   const count = (c: Category) => cats.filter(x => x === c).length
-  if (!rootPart(d)) return [{ severity: 'info', code: 'empty', message: 'Start by choosing a body or chassis.' }]
-
-  const root = rootPart(d)!
+  const root = rootPart(d)
+  if (!root) return [{ severity: 'info', code: 'empty', message: 'Start by choosing a body or chassis.' }]
   const fam = new Set(getPart(root.defId).families)
   for (const p of d.parts) {
     const def = getPart(p.defId)
     if (p.parentUid && !def.families.some(f => fam.has(f)) && !def.families.includes('modular'))
       issues.push({ severity: 'error', code: 'family', partUid: p.uid, message: `${def.name} is not supported on this robot family.` })
+    for (const socket of def.sockets) {
+      if (!['elbow', 'knee', 'ankle'].includes(socket.type)) continue
+      if (!children(d, p.uid).some(child => child.socketId === socket.id)) {
+        issues.push({ severity: 'error', code: 'incomplete-limb', partUid: p.uid, message: `${def.name} has an empty ${socket.type} mount.` })
+      }
+    }
   }
   if (mobilityOf(d) === 'Mixed (unsupported)') issues.push({ severity: 'error', code: 'mixed-mobility', message: 'Combining wheels, tracks and legs on one robot is not a supported configuration.' })
   if (count('track') === 1) issues.push({ severity: 'error', code: 'track-pair', message: 'Tracks must be fitted as a left/right pair.' })
   const wheels = count('wheel')
   if (wheels > 0 && wheels % 2 === 1) issues.push({ severity: 'warning', code: 'wheel-odd', message: 'An odd number of wheels was fitted; balance and stability need engineering review.' })
-  const legs = count('leg')
+  const legs = d.parts.filter(p => getPart(p.defId).category === 'leg' && p.parentUid === root.uid).length
   if (legs > 0 && legs % 2 === 1) issues.push({ severity: 'error', code: 'leg-odd', message: 'Legs must be fitted in pairs (2 or 4).' })
   if (has('display') && !has('controller')) issues.push({ severity: 'error', code: 'display-controller', message: 'A face display needs a controller to drive it.' })
   if ((has('motor') || has('camera') || has('sensor') || has('display')) && !has('battery')) issues.push({ severity: 'error', code: 'no-battery', message: 'Powered components are fitted but there is no battery.' })

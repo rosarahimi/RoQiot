@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import type { FaceKind, Finish, MaterialKind, Primitive } from './types'
 
 export type Quality = 'high' | 'medium' | 'low'
@@ -10,6 +11,41 @@ export const QUALITY = {
 
 // ── Geometry cache: one BufferGeometry per (shape,size,lod) shared by all instances ──
 const geoCache = new Map<string, THREE.BufferGeometry>()
+
+/** Elliptical sections described bottom to top as [height, half-width, half-depth, depth offset]. */
+function shellGeometry(sections: number[], segments: number): THREE.BufferGeometry {
+  const positions: number[] = []
+  const indices: number[] = []
+  const rings = sections.length / 4
+  for (let ring = 0; ring < rings; ring++) {
+    const [y, xRadius, zRadius, zOffset] = sections.slice(ring * 4, ring * 4 + 4)
+    for (let i = 0; i < segments; i++) {
+      const angle = i / segments * Math.PI * 2
+      positions.push(xRadius * Math.cos(angle), y, zOffset + zRadius * Math.sin(angle))
+    }
+  }
+  for (let ring = 0; ring < rings - 1; ring++) {
+    for (let i = 0; i < segments; i++) {
+      const a = ring * segments + i
+      const b = ring * segments + (i + 1) % segments
+      indices.push(a, a + segments, b, b, a + segments, b + segments)
+    }
+  }
+  const bottom = positions.length / 3
+  const last = (rings - 1) * 4
+  positions.push(0, sections[0], sections[3], 0, sections[last], sections[last + 3])
+  for (let i = 0; i < segments; i++) {
+    const next = (i + 1) % segments
+    const top = (rings - 1) * segments
+    indices.push(bottom, i, next, bottom + 1, top + next, top + i)
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geometry.setIndex(indices)
+  geometry.computeVertexNormals()
+  return geometry
+}
+
 export function geometryFor(p: Primitive, q: Quality): THREE.BufferGeometry {
   const seg = QUALITY[q].seg
   const key = `${p.shape}:${p.size.join(',')}:${seg}`
@@ -18,6 +54,8 @@ export function geometryFor(p: Primitive, q: Quality): THREE.BufferGeometry {
     const s = p.size
     switch (p.shape) {
       case 'box': g = new THREE.BoxGeometry(s[0], s[1], s[2]); break
+      case 'rounded': g = new RoundedBoxGeometry(s[0], s[1], s[2], Math.max(1, Math.floor(seg / 9)), s[3]); break
+      case 'shell': g = shellGeometry(s, seg); break
       case 'cylinder': g = new THREE.CylinderGeometry(s[0], s[1], s[2], seg); break
       case 'sphere': g = new THREE.SphereGeometry(s[0], seg, Math.max(8, seg / 2)); break
       case 'capsule': g = new THREE.CapsuleGeometry(s[0], s[1], Math.max(4, seg / 4), seg); break
@@ -55,6 +93,7 @@ export function materialFor(o: { color: string; material: MaterialKind; finish: 
 }
 export const darkMaterial = (xray: boolean, hl: Highlight) => materialFor({ color: '#1B2036', material: 'plastic', finish: 'satin', highlight: hl, xray })
 export const glassMaterial = () => materialFor({ color: '#6FA0FF', material: 'ceramic', finish: 'gloss', highlight: 'none', xray: false })
+export const visorMaterial = (highlight: Highlight) => materialFor({ color: '#111323', material: 'ceramic', finish: 'gloss', highlight, xray: false, fixedRough: 0.2 })
 
 // ── Face textures ──
 const faceCache = new Map<string, THREE.CanvasTexture>()

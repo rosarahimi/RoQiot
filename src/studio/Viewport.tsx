@@ -4,8 +4,8 @@ import { OrbitControls, OrthographicCamera, PerspectiveCamera, ContactShadows, E
 import * as THREE from 'three'
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js'
 import { getPart } from './registry'
-import { allSockets, children, compatibleSockets, rootPart, scaledSocketPos } from './design'
-import { darkMaterial, disposeResources, faceTexture, geometryFor, glassMaterial, materialFor, QUALITY, type Highlight, type Quality } from './resources'
+import { children, compatibleSockets, geometryScale, rootPart, scaledSocketPos, worldMatrices } from './design'
+import { darkMaterial, disposeResources, faceTexture, geometryFor, glassMaterial, materialFor, visorMaterial, QUALITY, type Highlight, type Quality } from './resources'
 import type { Design, PlacedPart, Primitive } from './types'
 
 export type ViewName = 'iso' | 'front' | 'rear' | 'left' | 'right' | 'top'
@@ -25,6 +25,7 @@ function PrimMesh({ prim, part, design, hl, xray, q }: { prim: Primitive; part: 
   const mat = useMemo(() => {
     if (prim.role === 'dark') return darkMaterial(false, hl)
     if (prim.role === 'glass') return glassMaterial()
+    if (prim.role === 'visor') return visorMaterial(hl)
     if (prim.role === 'emissive') return null
     const color = prim.role === 'accent' ? g.accentColor : (part.color ?? g.bodyColor)
     return materialFor({ color, material: part.material ?? g.material, finish: part.finish ?? g.finish, highlight: hl, xray: xray && !prim.internal && (getPart(part.defId).category === 'body') })
@@ -47,13 +48,15 @@ function PartNode({ part, parent, design, sel, hov, xray, q, onSelect, onHover }
   const hl: Highlight = sel === part.uid ? 'selected' : hov === part.uid ? 'hover' : 'none'
   return (
     <group position={pos} rotation={rot}>
-      <group scale={part.scale}
-        onClick={(e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); onSelect(part.uid) }}
-        onPointerOver={(e: ThreeEvent<PointerEvent>) => { e.stopPropagation(); onHover(part.uid); document.body.style.cursor = 'pointer' }}
-        onPointerOut={() => { onHover(null); document.body.style.cursor = '' }}>
-        {def.prims.map((p, i) => <PrimMesh key={i} prim={p} part={part} design={design} hl={hl} xray={xray} q={q} />)}
+      <group rotation-x={THREE.MathUtils.degToRad(part.pitch ?? 0)}>
+        <group scale={geometryScale(design, part)}
+          onClick={(e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); onSelect(part.uid) }}
+          onPointerOver={(e: ThreeEvent<PointerEvent>) => { e.stopPropagation(); onHover(part.uid); document.body.style.cursor = 'pointer' }}
+          onPointerOut={() => { onHover(null); document.body.style.cursor = '' }}>
+          {def.prims.map((p, i) => <PrimMesh key={i} prim={p} part={part} design={design} hl={hl} xray={xray} q={q} />)}
+        </group>
+        {children(design, part.uid).map(c => <PartNode key={c.uid} part={c} parent={part} design={design} sel={sel} hov={hov} xray={xray} q={q} onSelect={onSelect} onHover={onHover} />)}
       </group>
-      {children(design, part.uid).map(c => <PartNode key={c.uid} part={c} parent={part} design={design} sel={sel} hov={hov} xray={xray} q={q} onSelect={onSelect} onHover={onHover} />)}
     </group>
   )
 }
@@ -69,14 +72,52 @@ function SocketMarkers({ design, defId, onSocket }: { design: Design; defId: str
   ))}</>
 }
 
-function Rig({ view, ortho, apiRef, design, controlsRef }: { view: Props['view']; ortho: boolean; apiRef: React.Ref<ViewportApi>; design: Design; controlsRef: React.MutableRefObject<any> }) {
+export function modelBounds(design: Design) {
+  const matrices = worldMatrices(design)
+  const bounds = new THREE.Box3()
+  for (const part of design.parts) {
+    const world = matrices.get(part.uid)
+    if (!world) continue
+    const scaled = world.clone().scale(new THREE.Vector3(...geometryScale(design, part)))
+    for (const primitive of getPart(part.defId).prims) {
+      const geometry = geometryFor(primitive, 'high')
+      if (!geometry.boundingBox) geometry.computeBoundingBox()
+      const rotation = new THREE.Euler(...(primitive.rot ?? [0, 0, 0]))
+      const transform = new THREE.Matrix4().makeRotationFromEuler(rotation)
+        .setPosition(new THREE.Vector3(...(primitive.pos ?? [0, 0, 0])))
+      bounds.union(geometry.boundingBox!.clone().applyMatrix4(scaled.clone().multiply(transform)))
+    }
+  }
+  return bounds
+}
+
+function Rig({ view, ortho, apiRef, design, controlsRef, bounds, modelRef }: {
+  view: Props['view']; ortho: boolean; apiRef: React.Ref<ViewportApi>; design: Design
+  controlsRef: React.MutableRefObject<any>; bounds: THREE.Box3; modelRef: React.RefObject<THREE.Group | null>
+}) {
   const { camera, gl, scene, invalidate, size } = useThree()
+  const boundsRef = useRef(bounds)
+  boundsRef.current = bounds
+  const hasModel = design.parts.length > 0
   useEffect(() => {
-    const [x, y, z] = VIEW_POS[view.name]
-    camera.position.set(x, y, z); camera.up.set(0, 1, 0); camera.lookAt(TARGET)
-    if (controlsRef.current) { controlsRef.current.target.copy(TARGET); controlsRef.current.update() }
+    if (size.width === 0 || size.height === 0) return
+    const box = boundsRef.current
+    const center = box.isEmpty() ? TARGET : box.getCenter(new THREE.Vector3())
+    const radius = box.isEmpty() ? 1.4 : box.getSize(new THREE.Vector3()).length() / 2
+    const axis = new THREE.Vector3(...VIEW_POS[view.name]).sub(TARGET).normalize()
+    const aspect = Math.min(1, size.width / size.height)
+    const halfFov = Math.atan(Math.tan(THREE.MathUtils.degToRad(19)) * aspect)
+    const distance = Math.max(2.5, radius * 1.1 / Math.sin(halfFov))
+    camera.position.copy(center).addScaledVector(axis, distance)
+    camera.up.set(0, 1, 0)
+    camera.lookAt(center)
+    if (camera instanceof THREE.OrthographicCamera) {
+      camera.zoom = Math.max(10, Math.min(260, Math.min(size.width, size.height) / (2.2 * radius)))
+      camera.updateProjectionMatrix()
+    }
+    if (controlsRef.current) { controlsRef.current.target.copy(center); controlsRef.current.update() }
     invalidate()
-  }, [view.name, view.nonce, ortho, camera, invalidate, controlsRef])
+  }, [view.name, view.nonce, ortho, camera, invalidate, controlsRef, design.id, hasModel, size.width, size.height])
   const designRef = useRef(design); designRef.current = design
   useImperativeHandle(apiRef, () => ({
     snapAt(cx, cy, defId) {
@@ -89,17 +130,17 @@ function Rig({ view, ortho, apiRef, design, controlsRef }: { view: Props['view']
         const d = Math.hypot(px - cx, py - cy)
         if (d < bd) { bd = d; best = { partUid: r.partUid, socketId: r.socketId } }
       }
-      return best
+      return bd <= 48 ? best : null
     },
     exportGLB() {
-      const hidden: THREE.Object3D[] = []
-      scene.traverse(o => { if (o.userData.noExport && o.visible) { o.visible = false; hidden.push(o) } })
+      const model = modelRef.current
+      if (!model?.children.length) return Promise.reject(new Error('Add a body before exporting.'))
       return new Promise<ArrayBuffer>((resolve, reject) => {
-        new GLTFExporter().parse(scene, r => { hidden.forEach(o => (o.visible = true)); resolve(r as ArrayBuffer) }, e => { hidden.forEach(o => (o.visible = true)); reject(e) }, { binary: true, onlyVisible: true })
+        new GLTFExporter().parse(model, r => resolve(r as ArrayBuffer), reject, { binary: true, onlyVisible: true })
       })
     },
     screenshot() { try { gl.render(scene, camera); return gl.domElement.toDataURL('image/png') } catch { return null } },
-  }), [gl, scene, camera, size])
+  }), [gl, scene, camera, modelRef])
   return null
 }
 
@@ -118,7 +159,10 @@ function EnvLights({ env }: { env: EnvName }) {
 
 export const Viewport = forwardRef<ViewportApi, Props>(function Viewport(p, apiRef) {
   const root = rootPart(p.design)
+  const modelRef = useRef<THREE.Group>(null)
   const controlsRef = useRef<any>(null)
+  const bounds = useMemo(() => modelBounds(p.design), [p.design.parts])
+  const floor = bounds.isEmpty() ? 0 : bounds.min.y
   const Q = QUALITY[p.quality]
   const [dpr] = useState(() => Math.min(window.devicePixelRatio || 1, 2))
   useEffect(() => () => disposeResources(), [])
@@ -128,21 +172,23 @@ export const Viewport = forwardRef<ViewportApi, Props>(function Viewport(p, apiR
       onPointerMissed={() => p.onSelect(null)} style={{ touchAction: 'none' }} aria-label="3D robot viewport">
       <PerformanceMonitor onDecline={() => p.onQuality(order[Math.min(2, order.indexOf(p.quality) + 1)])} flipflops={3} />
       {p.ortho ? <OrthographicCamera makeDefault zoom={78} near={-50} far={100} position={VIEW_POS.iso} /> : <PerspectiveCamera makeDefault fov={38} near={0.1} far={100} position={VIEW_POS.iso} />}
-      <OrbitControls ref={controlsRef} makeDefault target={TARGET} enablePan enableZoom enableRotate minDistance={2.5} maxDistance={22} minZoom={25} maxZoom={260} maxPolarAngle={Math.PI * 0.98} />
-      <Rig view={p.view} ortho={p.ortho} apiRef={apiRef} design={p.design} controlsRef={controlsRef} />
+      <OrbitControls ref={controlsRef} makeDefault target={TARGET} enablePan enableZoom enableRotate minDistance={2.5} maxDistance={90} minZoom={10} maxZoom={260} maxPolarAngle={Math.PI * 0.98} />
+      <Rig view={p.view} ortho={p.ortho} apiRef={apiRef} design={p.design} controlsRef={controlsRef} bounds={bounds} modelRef={modelRef} />
       <ambientLight intensity={0.35} />
       <directionalLight position={[4, 8, 5]} intensity={1.6} castShadow shadow-mapSize={[Q.shadow, Q.shadow]} shadow-camera-left={-6} shadow-camera-right={6} shadow-camera-top={6} shadow-camera-bottom={-6} shadow-bias={-0.0004} />
       <Suspense fallback={null}><EnvLights env={p.env} /></Suspense>
-      <group position={[0, 0, 0]}>
+      <group ref={modelRef}>
         {root && <PartNode part={root} parent={null} design={p.design} sel={p.selected} hov={p.hovered} xray={p.xray} q={p.quality} onSelect={p.onSelect} onHover={p.onHover} />}
-        {p.armedDef && <group userData={{ noExport: true }}><SocketMarkers design={p.design} defId={p.armedDef} onSocket={p.onSocket} /></group>}
       </group>
-      <mesh userData={{ noExport: true }} rotation-x={-Math.PI / 2} position={[0, -0.002, 0]} receiveShadow>
-        <circleGeometry args={[9, 64]} /><shadowMaterial opacity={0.16} />
-      </mesh>
-      <mesh userData={{ noExport: true }} rotation-x={-Math.PI / 2} position={[0, 0.001, 0]}><ringGeometry args={[2.95, 3, 128]} /><meshBasicMaterial color="#9100EA" transparent opacity={0.25} /></mesh>
-      <mesh userData={{ noExport: true }} rotation-x={-Math.PI / 2} position={[0, 0.001, 0]}><ringGeometry args={[4.45, 4.47, 128]} /><meshBasicMaterial color="#4656F4" transparent opacity={0.18} /></mesh>
-      <ContactShadows userData={{ noExport: true }} position={[0, 0.003, 0]} opacity={0.5} scale={14} blur={2.4} far={5} resolution={Q.contact} color="#2a1058" />
+      {p.armedDef && <SocketMarkers design={p.design} defId={p.armedDef} onSocket={p.onSocket} />}
+      <group position-y={floor}>
+        <mesh rotation-x={-Math.PI / 2} position={[0, -0.002, 0]} receiveShadow>
+          <circleGeometry args={[9, 64]} /><shadowMaterial opacity={0.16} />
+        </mesh>
+        <mesh rotation-x={-Math.PI / 2} position={[0, 0.001, 0]}><ringGeometry args={[2.95, 3, 128]} /><meshBasicMaterial color="#9100EA" transparent opacity={0.25} /></mesh>
+        <mesh rotation-x={-Math.PI / 2} position={[0, 0.001, 0]}><ringGeometry args={[4.45, 4.47, 128]} /><meshBasicMaterial color="#4656F4" transparent opacity={0.18} /></mesh>
+        <ContactShadows position={[0, 0.003, 0]} opacity={0.5} scale={14} blur={2.4} far={5} resolution={Q.contact} color="#2a1058" />
+      </group>
     </Canvas>
   )
 })

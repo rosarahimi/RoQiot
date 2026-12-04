@@ -1,7 +1,7 @@
 import { create } from 'zustand'
-import { addPart, duplicateDesign, newDesign, removePart, replacePart, updatePart, isValidDesign } from './design'
+import { addPart, duplicateDesign, newDesign, removePart, replacePart, updatePart, isValidDesign, type PartPatch } from './design'
 import { loadCurrentLocal, saveLocal, syncCloud, forceOverwrite, type SyncResult } from './persistence'
-import type { Design, DesignGlobal, PlacedPart } from './types'
+import type { Design, DesignGlobal } from './types'
 
 export type SaveState = 'idle' | 'saving' | 'saved' | 'local' | 'offline' | 'failed' | 'conflict'
 export const SAVE_LABEL: Record<SaveState, string> = {
@@ -26,12 +26,13 @@ interface StudioState {
   add: (defId: string, target?: { partUid: string; socketId: string }) => boolean
   remove: (id: string) => void
   replace: (id: string, defId: string) => boolean
-  patchPart: (id: string, patch: Partial<Pick<PlacedPart, 'scale' | 'color' | 'material' | 'finish'>>, coalesce?: string) => void
+  patchPart: (id: string, patch: PartPatch, coalesce?: string, mirror?: boolean) => void
   setGlobal: (patch: Partial<DesignGlobal>, coalesce?: string) => void
   rename: (name: string) => void
   setFamily: (f: string) => void
   undo: () => void; redo: () => void
   loadDesign: (d: Design) => void
+  startTemplate: (d: Design) => Promise<void>
   newBlank: () => void
   duplicate: () => void
   clear: () => void
@@ -81,7 +82,8 @@ export const useStudio = create<StudioState>((set, get) => {
     if (d.parts.length === 0 && d.meta.rev === 0) return
     try { await saveLocal(d) } catch (e) { set({ save: 'failed', saveError: `Could not save on this device: ${String(e)}` }); return }
     set({ save: 'local', savedAt: new Date().toISOString() })
-    applyResult(await syncCloud(d, get().userId))
+    const result = await syncCloud(d, get().userId)
+    if (get().design.id === d.id) applyResult(result)
   }
 
   if (typeof window !== 'undefined') {
@@ -111,13 +113,21 @@ export const useStudio = create<StudioState>((set, get) => {
       if (!r.ok) { set({ message: r.error }); return false }
       commit(r.design); set({ message: null }); return true
     },
-    patchPart: (id, patch, coalesce) => commit(updatePart(get().design, id, patch), coalesce ? `p:${id}:${coalesce}` : ''),
+    patchPart: (id, patch, coalesce, mirror) => commit(updatePart(get().design, id, patch, mirror), coalesce ? `p:${id}:${coalesce}:${mirror}` : ''),
     setGlobal: (patch, coalesce) => { const d = get().design; commit({ ...d, global: { ...d.global, ...patch }, meta: { ...d.meta, rev: d.meta.rev + 1, updatedAt: new Date().toISOString() } }, coalesce ? `g:${coalesce}` : '') },
     rename: name => { const d = get().design; commit({ ...d, name, meta: { ...d.meta, rev: d.meta.rev + 1, updatedAt: new Date().toISOString() } }, 'rename') },
     setFamily: f => { const d = get().design; commit({ ...d, family: f, meta: { ...d.meta, rev: d.meta.rev + 1 } }) },
     undo: () => { const { past, design, future } = get(); if (!past.length) return; lastKey = ''; set({ design: past[past.length - 1], past: past.slice(0, -1), future: [design, ...future], save: 'saving', selected: null }); schedule() },
     redo: () => { const { future, design, past } = get(); if (!future.length) return; lastKey = ''; set({ design: future[0], future: future.slice(1), past: [...past, design], save: 'saving', selected: null }); schedule() },
     loadDesign: d => { set({ design: d, past: [], future: [], selected: null, save: 'local', conflict: null }); void saveLocal(d) },
+    startTemplate: async design => {
+      const current = get().design
+      if (current.parts.length || current.meta.rev) await saveLocal(current)
+      await saveLocal(design)
+      lastKey = ''
+      set({ design, past: [], future: [], selected: null, armedDef: null, conflict: null, message: null, save: 'local' })
+      schedule()
+    },
     newBlank: () => { get().loadDesign({ ...newDesign(), meta: { ...newDesign().meta, ownerId: get().userId } }); set({ save: 'idle' }) },
     duplicate: () => { const c = duplicateDesign(get().design); get().loadDesign(c); schedule(); set({ message: 'Duplicated. You are now editing the copy.' }) },
     clear: () => commit({ ...get().design, parts: [], meta: { ...get().design.meta, rev: get().design.meta.rev + 1 } }),

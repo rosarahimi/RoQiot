@@ -70,3 +70,5 @@ body.studio-mode{overflow:hidden;overscroll-behavior:none}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 
 .studio-bar .btn{white-space:nowrap}.name-input{flex:1 1 140px}@media (max-width:700px){.studio-bar{gap:6px;padding:6px 8px}.studio-bar .btn-sm{padding:0 10px}.save-chip{order:5}}
+.studio-panel-close{display:none}
+@media (max-width:1100px){.studio-panel-close{display:inline-flex;margin:8px 12px}}

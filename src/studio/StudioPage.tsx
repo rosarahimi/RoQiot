@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { buildTemplate } from './templates'
+import { buildTemplate, TEMPLATE_OPTIONS } from './templates'
 import { Viewport, type ViewName, type EnvName, type ViewportApi } from './Viewport'
 import { useStudio, SAVE_LABEL } from './store'
-import { CAPABILITIES, CATEGORY_LABEL, FAMILIES, PALETTE, PARTS, getPart } from './registry'
+import { CAPABILITIES, CATEGORY_LABEL, FAMILIES, PALETTE, PARTS, PART_MAP, getPart } from './registry'
 import { computeTotals, ENGINEERING_NOTICE, validateDesign } from './compat'
-import { descendants, exportComponentList, findPart, mobilityOf, children, rootPart } from './design'
+import { descendants, exportComponentList, findPart, mobilityOf, children, rootPart, jointRange, oppositePart, type PartPatch } from './design'
 import { detectWebGL, initialQuality, type Quality } from './resources'
 import { listLocal, listCloud, loadCloud, loadLocal, listVersions, loadVersion, migrateLocalToCloud } from './persistence'
 import { QuotationDialog } from './QuotationDialog'
@@ -27,10 +27,19 @@ export default function StudioPage() {
   const [hovered, setHovered] = useState<string | null>(null)
   const [left, setLeft] = useState(false); const [right, setRight] = useState(false)
   const [tab, setTab] = useState<'design' | 'part' | 'check'>('design')
-  const [dialog, setDialog] = useState<null | 'quote' | 'open' | 'versions'>(null)
+  const [dialog, setDialog] = useState<null | 'quote' | 'open' | 'versions' | 'templates'>(null)
 
   const [sp] = useSearchParams()
-  useEffect(() => { void st.hydrate().then(() => { const t = sp.get('template'); const d = t ? buildTemplate(t) : null; if (d) st.loadDesign(d) }) }, [])
+  const template = sp.get('template')
+  useEffect(() => {
+    let active = true
+    void st.hydrate().then(() => {
+      if (!active || !template) return
+      const design = buildTemplate(template)
+      if (design) st.startTemplate(design).catch(() => st.flash('Could not save the current design on this device.'))
+    })
+    return () => { active = false }
+  }, [template, st.hydrate, st.startTemplate, st.flash])
   useEffect(() => { st.setUser(user?.id ?? null); if (user) void migrateLocalToCloud(user.id).then(n => n > 0 && st.flash(`Moved ${n} local draft${n > 1 ? 's' : ''} to your private account.`)) }, [user?.id])
   useEffect(() => { if (st.selected) setTab('part') }, [st.selected])
   useEffect(() => {
@@ -57,7 +66,8 @@ export default function StudioPage() {
 
   const onDrop = (e: React.DragEvent) => {
     e.preventDefault(); const defId = e.dataTransfer.getData('text/roqiot-part'); if (!defId) return
-    const def = getPart(defId)
+    const def = PART_MAP.get(defId)
+    if (!def) return
     if (def.attach.length === 0) { st.add(defId); return }
     const snap = api.current?.snapAt(e.clientX, e.clientY, defId)
     snap ? st.add(defId, snap) : st.flash(`No free compatible attachment point for ${def.name}.`)
@@ -81,10 +91,11 @@ export default function StudioPage() {
           <button className={`btn btn-sm ${ortho ? 'on' : ''}`} aria-pressed={ortho} onClick={() => setOrtho(!ortho)}>{ortho ? 'Orthographic' : 'Perspective'}</button>
           <button className={`btn btn-sm ${xray ? 'on' : ''}`} aria-pressed={xray} onClick={() => setXray(!xray)}>X-ray</button>
           <select aria-label="Lighting" value={env} onChange={e => setEnv(e.target.value as EnvName)}><option value="studio">Studio light</option><option value="soft">Soft light</option><option value="warm">Warm light</option><option value="cool">Cool light</option></select>
-          <button className="btn btn-sm" onClick={() => setView({ name: 'iso', nonce: view.nonce + 1 })}>Reset camera</button>
+          <button className="btn btn-sm" onClick={() => setView({ name: 'iso', nonce: view.nonce + 1 })}>Fit model</button>
         </div>
         <div className="bar-group">
           <button className="btn btn-sm" onClick={() => setDialog('open')}>Open</button>
+          <button className="btn btn-sm" onClick={() => setDialog('templates')}>Templates</button>
           <button className="btn btn-sm" onClick={st.newBlank}>New</button>
           <button className="btn btn-sm wide-only" onClick={st.duplicate}>Duplicate</button>
           <ExportMenu api={api} />
@@ -93,17 +104,21 @@ export default function StudioPage() {
       </header>
 
       <div className="studio-body">
-        <aside className="panel left" aria-label="Component library"><Library /></aside>
+        <aside className="panel left" aria-label="Component library">
+          <button className="btn btn-sm studio-panel-close" onClick={() => setLeft(false)}>Close components</button>
+          <Library />
+        </aside>
         <section className="viewport" onDragOver={e => e.preventDefault()} onDrop={onDrop} aria-label="3D workspace">
           <Viewport ref={api} design={st.design} selected={st.selected} armedDef={st.armedDef} hovered={hovered} view={view} ortho={ortho} env={env} xray={xray} quality={quality}
             onSelect={st.select} onHover={setHovered} onSocket={(partUid, socketId) => st.armedDef && st.add(st.armedDef, { partUid, socketId })} onQuality={setQuality} />
-          {!st.design.parts.length && <div className="empty-hint"><strong>Start with a body or chassis</strong><span>Choose one from “Bodies & chassis” on the left, then drag parts onto the robot.</span></div>}
+          {!st.design.parts.length && <div className="empty-hint"><strong>Start with a body or choose a template</strong><span>Open Components to build a custom assembly.</span></div>}
           {st.armedDef && <div className="armed-bar"><span>Tap a purple point to attach <b>{getPart(st.armedDef).name}</b></span><button className="btn btn-sm btn-primary" onClick={() => st.add(st.armedDef!)}>Auto-place</button><button className="btn btn-sm" onClick={() => st.arm(null)}>Cancel</button></div>}
           {st.message && <div className="toast" role="status" onClick={() => st.flash(null)}>{st.message}</div>}
-          <div className="mobile-toggles"><button className="btn btn-sm" onClick={() => { setLeft(!left); setRight(false) }}>Components</button><button className="btn btn-sm" onClick={() => { setRight(!right); setLeft(false) }}>Properties{errors ? ` · ${errors} ⚠` : ''}</button></div>
+          <div className="mobile-toggles"><button className="btn btn-sm" onClick={() => { setLeft(!left); setRight(false) }}>Components</button><button className="btn btn-sm" onClick={() => { setRight(!right); setLeft(false) }}>Properties{errors ? ` · ${errors} ⚠` : ''}</button><button className="btn btn-sm" onClick={() => setView({ name: 'iso', nonce: view.nonce + 1 })}>Fit model</button></div>
           <div className="quality-chip" title="Adaptive rendering quality">Render: {quality}</div>
         </section>
         <aside className="panel right" aria-label="Properties">
+          <button className="btn btn-sm studio-panel-close" onClick={() => setRight(false)}>Close properties</button>
           <div className="tabs" role="tablist">
             {(['design', 'part', 'check'] as const).map(t => <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{t === 'design' ? 'Design' : t === 'part' ? 'Part' : `Check${errors ? ` (${errors})` : ''}`}</button>)}
           </div>
@@ -114,8 +129,43 @@ export default function StudioPage() {
       </div>
       {dialog === 'quote' && <QuotationDialog onClose={() => setDialog(null)} />}
       {dialog === 'open' && <OpenDialog onClose={() => setDialog(null)} onVersions={() => setDialog('versions')} />}
+      {dialog === 'templates' && <TemplatesDialog onClose={() => setDialog(null)} onOpen={() => {
+        setDialog(null); setLeft(false); setRight(false); setTab('design')
+        setView(current => ({ name: 'iso', nonce: current.nonce + 1 }))
+      }} />}
       {dialog === 'versions' && <VersionsDialog onClose={() => setDialog(null)} />}
       {st.conflict && <ConflictDialog />}
+    </div>
+  )
+}
+
+function TemplatesDialog({ onClose, onOpen }: { onClose: () => void; onOpen: () => void }) {
+  const startTemplate = useStudio(state => state.startTemplate)
+  const [id, setId] = useState('humanoid')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  return (
+    <div className="modal-back" role="dialog" aria-modal="true" aria-labelledby="templates-title">
+      <form className="modal stack" onSubmit={async event => {
+        event.preventDefault()
+        const design = buildTemplate(id)
+        if (!design || busy) return
+        setBusy(true)
+        setError('')
+        try { await startTemplate(design); onOpen() }
+        catch { setError('Could not save the current design on this device.'); setBusy(false) }
+      }}>
+        <h2 id="templates-title">Robot templates</h2>
+        <label className="field"><span>Starting model</span>
+          <select value={id} onChange={event => setId(event.target.value)}>
+            {TEMPLATE_OPTIONS.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
+          </select>
+        </label>
+        <p className="small muted">Each template opens as a new design. Find other designs under Open.</p>
+        {error && <p className="notice err" role="alert">{error}</p>}
+        <div className="row"><button className="btn btn-primary" disabled={busy}>Create design</button>
+          <button type="button" className="btn" disabled={busy} onClick={onClose}>Cancel</button></div>
+      </form>
     </div>
   )
 }
@@ -173,22 +223,37 @@ function ColorField({ label, value, onChange }: { label: string; value: string; 
 function PartPanel({ part }: { part: PlacedPart }) {
   const st = useStudio(); const def = getPart(part.defId)
   const [lock, setLock] = useState(true)
-  const same = PARTS.filter(p => p.category === def.category && p.id !== def.id)
-  const setS = (i: number, v: number) => { const s = [...part.scale] as PlacedPart['scale']; if (lock) { s[0] = s[1] = s[2] = v } else s[i] = v; st.patchPart(part.uid, { scale: s }, 'scale') }
+  const [mirror, setMirror] = useState(false)
+  const paired = oppositePart(st.design, part)
+  const range = jointRange(st.design, part)
+  const parent = findPart(st.design, part.parentUid)
+  const socketType = parent && getPart(parent.defId).sockets.find(socket => socket.id === part.socketId)?.type
+  const same = PARTS.filter(p => p.category === def.category && p.id !== def.id && (socketType ? p.attach.includes(socketType) : !p.attach.length))
+  const patch = (values: PartPatch, key?: string) => st.patchPart(part.uid, values, key, Boolean(mirror && paired))
+  const setS = (i: number, v: number) => {
+    const scale = [...part.scale] as PlacedPart['scale']
+    if (lock) scale.fill(v)
+    else scale[i] = v
+    patch({ scale }, 'scale')
+  }
   const nKids = descendants(st.design, part.uid).length
   return (
     <div className="pad stack">
       <h3>{def.name}</h3><p className="small muted">{CATEGORY_LABEL[def.category]} · {def.description}</p>
+      {paired && <label className="check"><input type="checkbox" checked={mirror} onChange={event => setMirror(event.target.checked)} /><span>Edit both sides</span></label>}
+      {range && <label className="field"><span>Joint angle · {part.pitch ?? 0}°</span>
+        <input type="range" min={range[0]} max={range[1]} step={1} value={part.pitch ?? 0}
+          onChange={event => patch({ pitch: Number(event.target.value) }, 'pitch')} /></label>}
       <fieldset className="field"><legend>Visual scale (model range {def.scaleRange[0]}–{def.scaleRange[1]}×)</legend>
         <label className="check"><input type="checkbox" checked={lock} onChange={e => setLock(e.target.checked)} /><span>Keep proportions</span></label>
         {(['X', 'Y', 'Z'] as const).map((a, i) => <label key={a} className="slider"><span>{a}</span><input type="range" min={def.scaleRange[0]} max={def.scaleRange[1]} step={0.02} value={part.scale[i]} onChange={e => setS(i, +e.target.value)} /><output>{part.scale[i].toFixed(2)}×</output></label>)}
       </fieldset>
-      <ColorField label="Part colour override" value={part.color ?? st.design.global.bodyColor} onChange={c => st.patchPart(part.uid, { color: c }, 'color')} />
+      <ColorField label="Part colour override" value={part.color ?? st.design.global.bodyColor} onChange={c => patch({ color: c }, 'color')} />
       <div className="grid2">
-        <label className="field"><span>Material</span><select value={part.material ?? ''} onChange={e => st.patchPart(part.uid, { material: (e.target.value || undefined) as MaterialKind | undefined })}><option value="">Design default</option>{['plastic', 'aluminium', 'carbon', 'rubber', 'ceramic'].map(m => <option key={m}>{m}</option>)}</select></label>
-        <label className="field"><span>Finish</span><select value={part.finish ?? ''} onChange={e => st.patchPart(part.uid, { finish: (e.target.value || undefined) as Finish | undefined })}><option value="">Design default</option>{['matte', 'satin', 'gloss', 'brushed'].map(m => <option key={m}>{m}</option>)}</select></label>
+        <label className="field"><span>Material</span><select value={part.material ?? ''} onChange={e => patch({ material: (e.target.value || undefined) as MaterialKind | undefined })}><option value="">Design default</option>{['plastic', 'aluminium', 'carbon', 'rubber', 'ceramic'].map(m => <option key={m}>{m}</option>)}</select></label>
+        <label className="field"><span>Finish</span><select value={part.finish ?? ''} onChange={e => patch({ finish: (e.target.value || undefined) as Finish | undefined })}><option value="">Design default</option>{['matte', 'satin', 'gloss', 'brushed'].map(m => <option key={m}>{m}</option>)}</select></label>
       </div>
-      <button className="btn btn-sm" onClick={() => st.patchPart(part.uid, { color: undefined, material: undefined, finish: undefined, scale: [1, 1, 1] })}>Reset part</button>
+      <button className="btn btn-sm" onClick={() => patch({ color: undefined, material: undefined, finish: undefined, scale: [1, 1, 1], pitch: 0 })}>Reset part</button>
       {same.length > 0 && <label className="field"><span>Replace with</span><select value="" onChange={e => e.target.value && st.replace(part.uid, e.target.value)}><option value="">Choose…</option>{same.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>}
       <p className="small muted">Engineering data: {def.spec ? `verified (${def.spec.source})` : 'pending verification — no weight, power or size is claimed.'}</p>
       <button className="btn btn-danger" onClick={() => st.remove(part.uid)}>Remove{nKids ? ` (+${nKids} attached)` : ''}</button>
