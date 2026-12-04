@@ -6,6 +6,16 @@ export type Shape = 'box' | 'rounded' | 'shell' | 'cylinder' | 'sphere' | 'capsu
 
 export interface Primitive { shape: Shape; size: number[]; pos?: Vec3; rot?: Vec3; role: Role; internal?: boolean }
 export interface Socket { id: string; type: SocketType; pos: Vec3; rot?: Vec3 }
+export type JointAxis = 'pitch' | 'yaw' | 'roll'
+export interface PartControl { id: string; label: string; max: number }
+export interface PartLink {
+  name: string
+  pos: Vec3
+  rest?: Vec3
+  drive: { control: string; axis: 0 | 1 | 2; factor: number }
+  prims: Primitive[]
+  links?: PartLink[]
+}
 
 /** Engineering data. Every field is optional and MUST only be filled with verified datasheet values. */
 export interface VerifiedSpec { weightG?: number; powerW?: number; sizeMm?: Vec3; source: string }
@@ -23,6 +33,8 @@ export interface PartDef {
   families: string[]
   /** Use the mirrored mesh on the opposite side of an assembly. */
   handed?: boolean
+  controls?: PartControl[]
+  links?: PartLink[]
   spec?: VerifiedSpec
   /** optional optimised GLB (lazy loaded). Procedural primitives are used when absent. */
   glb?: string
@@ -35,6 +47,11 @@ export interface PlacedPart {
   socketId: string | null
   scale: Vec3
   pitch?: number
+  yaw?: number
+  roll?: number
+  controls?: Record<string, number>
+  /** Unit-box triangle positions, packed as unsigned 16-bit little endian values. */
+  exteriorMesh?: string
   color?: string
   material?: MaterialKind
   finish?: Finish
@@ -45,7 +62,10 @@ export type Finish = 'matte' | 'satin' | 'gloss' | 'brushed'
 export type FaceKind = 'eyes' | 'visor' | 'dots' | 'smile' | 'wave' | 'off'
 export type CapabilityId = 'voice' | 'vision' | 'navigation' | 'manipulation' | 'connectivity' | 'teleop'
 
-export interface DesignGlobal { bodyColor: string; accentColor: string; material: MaterialKind; finish: Finish; face: FaceKind; capabilities: CapabilityId[] }
+export interface DesignGlobal {
+  bodyColor: string; accentColor: string; material: MaterialKind; finish: Finish; face: FaceKind; capabilities: CapabilityId[]
+  nominalHeightMm?: number
+}
 
 export interface Design {
   schema: 1

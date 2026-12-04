@@ -1,6 +1,8 @@
 import * as THREE from 'three'
 import { getPart, PARTS } from './registry'
-import type { Design, PlacedPart, Vec3, DesignGlobal, Socket } from './types'
+import { jointRotation, MIRRORED_JOINT_AXES } from './articulation'
+import { MAX_DESIGN_MESH_CHARS, validExteriorMesh } from './mesh-format'
+import type { Design, PlacedPart, Vec3, DesignGlobal, Socket, JointAxis } from './types'
 
 export const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36))
 export const DEFAULT_GLOBAL: DesignGlobal = { bodyColor: '#F4EEFF', accentColor: '#9100EA', material: 'plastic', finish: 'satin', face: 'eyes', capabilities: [] }
@@ -15,17 +17,23 @@ export const rootPart = (d: Design) => d.parts.find(p => p.parentUid === null)
 export const findPart = (d: Design, id: string | null) => (id ? d.parts.find(p => p.uid === id) : undefined)
 export const scaledSocketPos = (s: Socket, scale: Vec3): Vec3 => [s.pos[0] * scale[0], s.pos[1] * scale[1], s.pos[2] * scale[2]]
 
-export function jointRange(d: Design, part: PlacedPart): [number, number] | undefined {
+type JointRanges = Partial<Record<JointAxis, [min: number, max: number]>>
+const HUMANOID_JOINTS: Partial<Record<Socket['type'], JointRanges>> = {
+  neck: { pitch: [-30, 30], yaw: [-65, 65], roll: [-20, 20] },
+  shoulder: { pitch: [-115, 75], yaw: [-55, 55], roll: [-80, 80] },
+  elbow: { pitch: [-125, 0], yaw: [-45, 45] },
+  wrist: { pitch: [-55, 55], yaw: [-75, 75], roll: [-35, 35] },
+  hip: { pitch: [-70, 65], yaw: [-35, 35], roll: [-35, 35] },
+  knee: { pitch: [0, 110] },
+  ankle: { pitch: [-30, 30], roll: [-20, 20] },
+}
+const JOINT_AXES = ['pitch', 'yaw', 'roll'] as const
+
+export function jointRanges(d: Design, part: PlacedPart): JointRanges {
   const parent = findPart(d, part.parentUid)
-  if (!parent || !getPart(parent.defId).families.includes('humanoid')) return
+  if (!parent || !getPart(parent.defId).families.includes('humanoid')) return {}
   const type = getPart(parent.defId).sockets.find(s => s.id === part.socketId)?.type
-  switch (type) {
-    case 'shoulder': return [-80, 65]
-    case 'elbow': return [-105, 0]
-    case 'hip': return [-45, 45]
-    case 'knee': return [0, 100]
-    case 'ankle': return [-25, 25]
-  }
+  return (type && HUMANOID_JOINTS[type]) || {}
 }
 
 export function geometryScale(d: Design, part: PlacedPart): Vec3 {
@@ -67,7 +75,7 @@ export function worldMatrices(d: Design): Map<string, THREE.Matrix4> {
         m.multiply(new THREE.Matrix4().compose(new THREE.Vector3(...sp), new THREE.Quaternion().setFromEuler(new THREE.Euler(...(sock.rot ?? [0, 0, 0]))), new THREE.Vector3(1, 1, 1)))
       }
     }
-    if (p.pitch) m.multiply(new THREE.Matrix4().makeRotationX(THREE.MathUtils.degToRad(p.pitch)))
+    if (p.pitch || p.yaw || p.roll) m.multiply(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(...jointRotation(p))))
     out.set(p.uid, m)
     children(d, p.uid).forEach(c => walk(c, m))
   }
@@ -157,7 +165,7 @@ export function replacePart(d: Design, id: string, newDefId: string): EditResult
     }
   }
   const parts = d.parts.filter(p => !affected.has(p.uid) || keep.has(p.uid)).map(p =>
-    p.uid === id ? { ...p, defId: newDefId, scale: clampScale(nd, p.scale) } : p,
+    p.uid === id ? { ...p, defId: newDefId, scale: clampScale(nd, p.scale), controls: undefined, exteriorMesh: undefined } : p,
   )
   return { ok: true, design: touch({ ...d, parts }), uid: id }
 }
@@ -178,18 +186,43 @@ export const clampScale = (def: { scaleRange: [number, number] }, s: Vec3): Vec3
   s.map(v => Math.min(def.scaleRange[1], Math.max(def.scaleRange[0], v))) as Vec3
 
 export type PartPatch = Partial<Pick<PlacedPart, 'scale' | 'pitch' | 'color' | 'material' | 'finish'>>
+  & Partial<Pick<PlacedPart, 'yaw' | 'roll' | 'controls' | 'exteriorMesh'>>
+
+export function updateParts(d: Design, edits: ReadonlyMap<string, PartPatch>): Design {
+  if (!edits.size) return d
+  return touch({ ...d, parts: d.parts.map(part => {
+    const patch = edits.get(part.uid)
+    if (!patch) return part
+    const def = getPart(part.defId)
+    const next = { ...part, ...patch, scale: patch.scale ? clampScale(def, patch.scale) : part.scale }
+    const ranges = jointRanges(d, part)
+    for (const axis of JOINT_AXES) {
+      const value = patch[axis]
+      const range = ranges[axis]
+      if (value !== undefined) next[axis] = range ? THREE.MathUtils.clamp(value, ...range) : undefined
+    }
+    if (patch.controls) {
+      next.controls = Object.fromEntries((def.controls ?? []).map(control => [
+        control.id, THREE.MathUtils.clamp(patch.controls?.[control.id] ?? part.controls?.[control.id] ?? 0, 0, control.max),
+      ]))
+    }
+    return next
+  }) })
+}
 
 export function updatePart(d: Design, id: string, patch: PartPatch, mirror = false): Design {
   const part = findPart(d, id)
   if (!part) return d
+  const edits = new Map([[id, patch]])
   const opposite = mirror ? oppositePart(d, part) : undefined
-  const parts = d.parts.map(p => {
-    if (p.uid !== id && p.uid !== opposite?.uid) return p
-    const pitchRange = jointRange(d, p)
-    const pitch = patch.pitch === undefined ? p.pitch : pitchRange && THREE.MathUtils.clamp(patch.pitch, ...pitchRange)
-    return { ...p, ...patch, pitch, scale: patch.scale ? clampScale(getPart(p.defId), patch.scale) : p.scale }
-  })
-  return touch({ ...d, parts })
+  if (opposite) {
+    const reflected = { ...patch }
+    for (const axis of MIRRORED_JOINT_AXES) {
+      if (patch[axis] !== undefined) reflected[axis] = -patch[axis]
+    }
+    edits.set(opposite.uid, reflected)
+  }
+  return updateParts(d, edits)
 }
 
 export function duplicateDesign(d: Design, name?: string): Design {
@@ -210,7 +243,13 @@ export function isValidDesign(x: unknown): x is Design {
   const d = x as Design
   if (!d || d.schema !== 1 || typeof d.id !== 'string' || !Array.isArray(d.parts) || !d.global || !d.meta) return false
   const ids = new Set(d.parts.map(p => p.uid))
-  return d.parts.every(p => typeof p.uid === 'string' && PARTS.some(def => def.id === p.defId) && (p.parentUid === null || ids.has(p.parentUid)) && Array.isArray(p.scale) && p.scale.length === 3 && (p.pitch === undefined || Number.isFinite(p.pitch)))
+  if (d.global.nominalHeightMm !== undefined && (!Number.isFinite(d.global.nominalHeightMm) || d.global.nominalHeightMm <= 0)) return false
+  if (d.parts.reduce((sum, p) => sum + (p.exteriorMesh?.length ?? 0), 0) > MAX_DESIGN_MESH_CHARS) return false
+  return d.parts.every(p => typeof p.uid === 'string' && PARTS.some(def => def.id === p.defId) && (p.parentUid === null || ids.has(p.parentUid))
+    && Array.isArray(p.scale) && p.scale.length === 3 && p.scale.every(v => Number.isFinite(v) && v > 0)
+    && JOINT_AXES.every(axis => p[axis] === undefined || Number.isFinite(p[axis]))
+    && (p.exteriorMesh === undefined || validExteriorMesh(p.exteriorMesh))
+    && (p.controls === undefined || (p.controls && typeof p.controls === 'object' && Object.values(p.controls).every(Number.isFinite))))
 }
 
 export function exportComponentList(d: Design): string {

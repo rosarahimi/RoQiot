@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { addPart, duplicateDesign, newDesign, removePart, replaceParts, updatePart, isValidDesign, type PartPatch } from './design'
+import { addPart, duplicateDesign, newDesign, removePart, replaceParts, updatePart, updateParts, isValidDesign, type PartPatch } from './design'
 import { loadCurrentLocal, saveLocal, syncCloud, forceOverwrite, type SyncResult } from './persistence'
 import type { Design, DesignGlobal } from './types'
 
@@ -28,6 +28,7 @@ interface StudioState {
   replace: (id: string, defId: string) => boolean
   replaceGroup: (ids: string[], defId: string) => boolean
   patchPart: (id: string, patch: PartPatch, coalesce?: string, mirror?: boolean) => void
+  patchParts: (edits: ReadonlyMap<string, PartPatch>, coalesce?: string) => void
   setGlobal: (patch: Partial<DesignGlobal>, coalesce?: string) => void
   rename: (name: string) => void
   setFamily: (f: string) => void
@@ -116,6 +117,7 @@ export const useStudio = create<StudioState>((set, get) => {
       commit(r.design); set({ message: null }); return true
     },
     patchPart: (id, patch, coalesce, mirror) => commit(updatePart(get().design, id, patch, mirror), coalesce ? `p:${id}:${coalesce}:${mirror}` : ''),
+    patchParts: (edits, coalesce) => { if (edits.size) commit(updateParts(get().design, edits), coalesce ?? '') },
     setGlobal: (patch, coalesce) => { const d = get().design; commit({ ...d, global: { ...d.global, ...patch }, meta: { ...d.meta, rev: d.meta.rev + 1, updatedAt: new Date().toISOString() } }, coalesce ? `g:${coalesce}` : '') },
     rename: name => { const d = get().design; commit({ ...d, name, meta: { ...d.meta, rev: d.meta.rev + 1, updatedAt: new Date().toISOString() } }, 'rename') },
     setFamily: f => { const d = get().design; commit({ ...d, family: f, meta: { ...d.meta, rev: d.meta.rev + 1 } }) },

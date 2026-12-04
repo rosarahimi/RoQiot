@@ -3,6 +3,8 @@ import { addPart, newDesign, removePart, replacePart, replaceParts, rootPart, co
 import { validateDesign, computeTotals, hasBlockingErrors } from '../studio/compat'
 import { buildTemplate, TEMPLATE_IDS } from '../studio/templates'
 import { PARTS } from '../studio/registry'
+import { HAND_LINKS, linkRotation } from '../studio/articulation'
+import { encodeShell, fittedShell } from '../studio/custom-shell'
 import { useStudio } from '../studio/store'
 import { parseIdentifier, passwordSchema, contactSchema } from '../lib/validation'
 import { listLocal } from '../studio/persistence'
@@ -90,6 +92,37 @@ describe('templates & registry integrity', () => {
     )
     expect(hasBlockingErrors(validateDesign(posed))).toBe(false)
     expect(validateDesign(removePart(design, elbow.uid)).map(issue => issue.code)).toContain('incomplete-limb')
+  })
+  it('mirrors axial turns and preserves independently edited finger controls through serialization', () => {
+    const d = buildTemplate('humanoid')!
+    const hand = d.parts.find(part => part.defId === 'h1-hand')!
+    const opposite = oppositePart(d, hand)!
+    const rotated = updatePart(d, hand.uid, { yaw: 30, roll: 14, controls: { index: 42, thumb: 31 } }, true)
+    const saved: unknown = JSON.parse(JSON.stringify(updatePart(rotated, hand.uid, { controls: { index: 57 } })))
+    if (!isValidDesign(saved)) throw new Error('Articulated design did not survive a JSON round trip')
+    expect(saved.parts.find(p => p.uid === opposite.uid)).toMatchObject({ yaw: -30, roll: -14, controls: { index: 42 } })
+    const edited = saved.parts.find(p => p.uid === hand.uid)!
+    expect(edited.controls).toMatchObject({ index: 57, thumb: 31 })
+    expect(linkRotation(HAND_LINKS[0], edited)[0]).toBeLessThan(0)
+    expect(worldMatrices(rotated).get(hand.uid)?.elements).not.toEqual(worldMatrices(d).get(hand.uid)?.elements)
+  })
+  it('fits imported STL geometry to the selected H1 part while retaining template pivots', () => {
+    const bytes = new ArrayBuffer(84 + 50)
+    const stl = new DataView(bytes)
+    stl.setUint32(80, 1, true)
+    const coordinates = [0, 0, 0, 0, 7, 0, 3, 0, 5]
+    coordinates.forEach((value, i) => stl.setFloat32(96 + 4 * i, value, true))
+    const encoded = encodeShell(bytes, 'z')
+    const design = buildTemplate('humanoid')!
+    const torso = rootPart(design)!
+    const geometry = fittedShell(encoded, PARTS.find(part => part.id === torso.defId)!)!
+    expect(geometry.getAttribute('position').count).toBe(3)
+    const next = updatePart(design, torso.uid, { exteriorMesh: encoded })
+    expect(isValidDesign(next)).toBe(true)
+    expect(next.parts.map(p => p.socketId)).toEqual(design.parts.map(p => p.socketId))
+    geometry.dispose()
+    stl.setUint32(80, 100_000, true)
+    expect(() => encodeShell(bytes, 'y')).toThrow(/valid STL/)
   })
 })
 

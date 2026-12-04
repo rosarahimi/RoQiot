@@ -34,7 +34,7 @@ export const ROBOTS: RobotEntry[] = [
     summary: 'A robotic-dog layout used to study legged locomotion and modular leg assemblies.',
     specs: [{ label: 'Degrees of freedom', value: NA }, { label: 'Weight', value: NA }] },
   { id: 'humanoid-programme', name: 'ROQIOT humanoid platform', category: 'humanoid', status: 'research', template: 'humanoid', videos: [], updated: '2026-12-04',
-    summary: 'Explore the H1 humanoid design study in Robot Studio. Pose its joints, customise the shell and swap the five-finger hands for grippers.',
+    summary: 'Model the H1 humanoid in Robot Studio. Tune limb proportions, pose the joints and fingers, and fit custom CAD exteriors to its modular frame.',
     specs: [{ label: 'Status', value: '3D research concept' }, { label: 'Specifications', value: NA }] },
   { id: 'custom-build', name: 'Custom robot build', category: 'custom', status: 'quotation', videos: [], updated: '2026-12-04',
     summary: 'Design a robot in Robot Studio and submit it for engineering review. ROQIOT replies with a feasibility assessment and, where appropriate, a quotation.',

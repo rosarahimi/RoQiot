@@ -5,11 +5,12 @@ import { Viewport, type ViewName, type EnvName, type ViewportApi } from './Viewp
 import { useStudio, SAVE_LABEL } from './store'
 import { CAPABILITIES, CATEGORY_LABEL, FAMILIES, PALETTE, PARTS, PART_MAP, getPart } from './registry'
 import { computeTotals, ENGINEERING_NOTICE, validateDesign } from './compat'
-import { descendants, exportComponentList, findPart, mobilityOf, children, rootPart, jointRange, oppositePart, type PartPatch } from './design'
+import { descendants, exportComponentList, findPart, mobilityOf, children, rootPart, oppositePart, type PartPatch } from './design'
 import { detectWebGL, initialQuality, type Quality } from './resources'
 import { listLocal, listCloud, loadCloud, loadLocal, listVersions, loadVersion, migrateLocalToCloud } from './persistence'
 import { QuotationDialog } from './QuotationDialog'
 import { PlatformList } from './PlatformList'
+import { ArticulationControls, ExteriorImport, ProportionTools } from './ModelTools'
 import { useAuth } from '../lib/auth'
 import { backendConfigured } from '../lib/config'
 import type { Category, Design, FaceKind, Finish, MaterialKind, PlacedPart } from './types'
@@ -24,6 +25,7 @@ export default function StudioPage() {
   const { user } = useAuth()
   const api = useRef<ViewportApi>(null)
   const [view, setView] = useState<{ name: ViewName; nonce: number }>({ name: 'iso', nonce: 0 })
+  const [focus, setFocus] = useState<{ part: string; design: string } | null>(null)
   const [ortho, setOrtho] = useState(false); const [env, setEnv] = useState<EnvName>('studio'); const [xray, setXray] = useState(false)
   const [quality, setQuality] = useState<Quality>(initialQuality)
   const [hovered, setHovered] = useState<string | null>(null)
@@ -63,7 +65,7 @@ export default function StudioPage() {
   const errors = issues.filter(i => i.severity === 'error').length
   const platform = rootPart(st.design)
   const familyLabel = FAMILIES.find(family => family.id === st.design.family)?.name ?? 'Modular'
-  const fitView = () => setView(current => ({ name: 'iso', nonce: current.nonce + 1 }))
+  const fitView = () => { setFocus(null); setView(current => ({ name: 'iso', nonce: current.nonce + 1 })) }
   const afterOpening = () => { setLeft(false); setRight(false); setTab('design'); fitView() }
 
   if (!gl.ok) return (
@@ -115,6 +117,7 @@ export default function StudioPage() {
         </aside>
         <section className="viewport" onDragOver={e => e.preventDefault()} onDrop={onDrop} aria-label="3D workspace">
           <Viewport ref={api} design={st.design} selected={st.selected} armedDef={st.armedDef} hovered={hovered} view={view} ortho={ortho} env={env} xray={xray} quality={quality}
+            focusUid={focus?.design === st.design.id && findPart(st.design, focus.part) ? focus.part : undefined}
             onSelect={st.select} onHover={setHovered} onSocket={(partUid, socketId) => st.armedDef && st.add(st.armedDef, { partUid, socketId })} onQuality={setQuality} />
           {platform ? <div className="studio-stage-meta"><span>3D configuration</span><strong>{familyLabel} platform</strong></div> :
             <div className="empty-hint"><strong>Choose a robot platform</strong><button className="btn btn-primary btn-sm" onClick={() => setDialog('templates')}>Explore templates</button></div>}
@@ -137,7 +140,11 @@ export default function StudioPage() {
             {(['design', 'part', 'check'] as const).map(t => <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}>{t === 'design' ? 'Design' : t === 'part' ? 'Part' : `Review${errors ? ` (${errors})` : ''}`}</button>)}
           </div>
           {tab === 'design' && <DesignPanel />}
-          {tab === 'part' && (sel ? <PartPanel part={sel} /> : <p className="muted pad">Select a part in the viewport or the assembly list.</p>)}
+          {tab === 'part' && (sel ? <PartPanel key={sel.uid} part={sel} onFocus={() => {
+            setFocus({ part: sel.uid, design: st.design.id })
+            setView(current => ({ name: 'iso', nonce: current.nonce + 1 }))
+            setRight(false)
+          }} /> : <p className="muted pad">Select a part in the viewport or the assembly list.</p>)}
           {tab === 'check' && <CheckPanel issues={issues} totals={totals} onQuote={() => setDialog('quote')} />}
         </aside>
       </div>
@@ -242,6 +249,7 @@ function DesignPanel() {
           ))}
         </div>
       </section>}
+      {isH1 && <ProportionTools />}
       <details className="studio-detail"><summary>Advanced appearance</summary>
       <div className="stack">
       <label className="field"><span>Robot family</span><select value={d.family} onChange={e => st.setFamily(e.target.value)}>{FAMILIES.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
@@ -268,12 +276,11 @@ function ColorField({ label, value, onChange }: { label: string; value: string; 
   return (<div className="field"><span>{label}</span><div className="swatches">{PALETTE.map(c => <button key={c} className={`swatch ${c.toLowerCase() === value.toLowerCase() ? 'on' : ''}`} style={{ background: c }} aria-label={`${label} ${c}`} onClick={() => onChange(c)} />)}<input type="color" aria-label={`${label} custom`} value={value} onChange={e => onChange(e.target.value)} /></div></div>)
 }
 
-function PartPanel({ part }: { part: PlacedPart }) {
+function PartPanel({ part, onFocus }: { part: PlacedPart; onFocus: () => void }) {
   const st = useStudio(); const def = getPart(part.defId)
   const [lock, setLock] = useState(true)
   const [mirror, setMirror] = useState(false)
   const paired = oppositePart(st.design, part)
-  const range = jointRange(st.design, part)
   const parent = findPart(st.design, part.parentUid)
   const socketType = parent && getPart(parent.defId).sockets.find(socket => socket.id === part.socketId)?.type
   const same = PARTS.filter(p => p.category === def.category && p.id !== def.id && (socketType ? p.attach.includes(socketType) : !p.attach.length))
@@ -288,10 +295,10 @@ function PartPanel({ part }: { part: PlacedPart }) {
   return (
     <div className="pad stack">
       <h3>{def.name}</h3><p className="small muted">{CATEGORY_LABEL[def.category]} · {def.description}</p>
+      <button className="btn btn-sm" onClick={onFocus}>Focus part</button>
       {paired && <label className="check"><input type="checkbox" checked={mirror} onChange={event => setMirror(event.target.checked)} /><span>Edit both sides</span></label>}
-      {range && <label className="field"><span>Joint angle · {part.pitch ?? 0}°</span>
-        <input type="range" min={range[0]} max={range[1]} step={1} value={part.pitch ?? 0}
-          onChange={event => patch({ pitch: Number(event.target.value) }, 'pitch')} /></label>}
+      <ArticulationControls part={part} patch={patch} />
+      <ExteriorImport key={part.defId} part={part} />
       <fieldset className="field"><legend>Visual scale (model range {def.scaleRange[0]}–{def.scaleRange[1]}×)</legend>
         <label className="check"><input type="checkbox" checked={lock} onChange={e => setLock(e.target.checked)} /><span>Keep proportions</span></label>
         {(['X', 'Y', 'Z'] as const).map((a, i) => <label key={a} className="slider"><span>{a}</span><input type="range" min={def.scaleRange[0]} max={def.scaleRange[1]} step={0.02} value={part.scale[i]} onChange={e => setS(i, +e.target.value)} /><output>{part.scale[i].toFixed(2)}×</output></label>)}
@@ -301,7 +308,8 @@ function PartPanel({ part }: { part: PlacedPart }) {
         <label className="field"><span>Material</span><select value={part.material ?? ''} onChange={e => patch({ material: (e.target.value || undefined) as MaterialKind | undefined })}><option value="">Design default</option>{['plastic', 'aluminium', 'carbon', 'rubber', 'ceramic'].map(m => <option key={m}>{m}</option>)}</select></label>
         <label className="field"><span>Finish</span><select value={part.finish ?? ''} onChange={e => patch({ finish: (e.target.value || undefined) as Finish | undefined })}><option value="">Design default</option>{['matte', 'satin', 'gloss', 'brushed'].map(m => <option key={m}>{m}</option>)}</select></label>
       </div>
-      <button className="btn btn-sm" onClick={() => patch({ color: undefined, material: undefined, finish: undefined, scale: [1, 1, 1], pitch: 0 })}>Reset part</button>
+      <button className="btn btn-sm" onClick={() => patch({ color: undefined, material: undefined, finish: undefined, scale: [1, 1, 1],
+        pitch: 0, yaw: 0, roll: 0, controls: Object.fromEntries((def.controls ?? []).map(control => [control.id, 0])) })}>Reset part settings</button>
       {same.length > 0 && <label className="field"><span>Replace with</span><select value="" onChange={e => e.target.value && st.replace(part.uid, e.target.value)}><option value="">Choose…</option>{same.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>}
       <p className="small muted">Engineering data: {def.spec ? `verified (${def.spec.source})` : 'pending verification — no weight, power or size is claimed.'}</p>
       <button className="btn btn-danger" onClick={() => st.remove(part.uid)}>Remove{nKids ? ` (+${nKids} attached)` : ''}</button>

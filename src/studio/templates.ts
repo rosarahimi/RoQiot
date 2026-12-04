@@ -1,4 +1,5 @@
 import { addPart, newDesign } from './design'
+import { H1_NOMINAL_HEIGHT_MM } from './articulation'
 import type { Design } from './types'
 
 type Step = [key: string, defId: string, parentKey: string | null, socketId: string | null]
@@ -19,7 +20,7 @@ function humanoidTemplate(name: string, hand: string, appearance: Template['appe
       [`foot-${side}`, 'h1-foot', `shin-${side}`, 'ankle'],
     )
   }
-  return { name, family: 'humanoid', appearance, steps }
+  return { name, family: 'humanoid', appearance: { nominalHeightMm: H1_NOMINAL_HEIGHT_MM, ...appearance }, steps }
 }
 
 const TEMPLATES: Record<string, Template> = {

@@ -1,4 +1,5 @@
 import type { PartDef, Primitive, Role, Socket, Vec3 } from './types'
+import { HAND_CONTROLS, HAND_LINKS } from './articulation'
 
 type Section = [height: number, halfWidth: number, halfDepth: number, depthOffset?: number]
 const shell = (role: Role, ...sections: Section[]): Primitive => ({
@@ -75,16 +76,12 @@ export const HUMANOID_PARTS = [
   }),
   humanoid({
     id: 'h1-hand', name: 'H1 five-finger hand', category: 'hand', attach: ['wrist'], handed: true,
-    description: 'Mirrored left and right hands with individually modelled finger segments.',
+    description: 'Mirrored hands with three linked segments per finger and an opposing thumb.',
+    controls: HAND_CONTROLS,
+    links: HAND_LINKS,
     prims: [
       rounded([0.205, 0.18, 0.106], 0.044, 'dark', [0, -0.12, 0]),
       rounded([0.126, 0.107, 0.035], 0.015, 'body', [0, -0.12, 0.054]),
-      ...[[-0.071, 0.105], [-0.023, 0.131], [0.025, 0.119], [0.073, 0.093]].flatMap(([x, length]) => [
-        rounded([0.039, length, 0.055], 0.017, 'dark', [x, -0.202 - length / 2, 0]),
-        rounded([0.035, 0.061, 0.048], 0.015, 'dark', [x, -0.229 - length, 0.008], [-0.24, 0, 0]),
-      ]),
-      rounded([0.052, 0.132, 0.066], 0.022, 'dark', [-0.109, -0.144, 0.021], [-0.20, 0, -0.46]),
-      rounded([0.047, 0.068, 0.051], 0.019, 'dark', [-0.136, -0.225, 0.049], [-0.45, 0, -0.16]),
     ],
   }),
   humanoid({
