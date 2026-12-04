@@ -1,0 +1,98 @@
+import * as THREE from 'three'
+import type { FaceKind, Finish, MaterialKind, Primitive } from './types'
+
+export type Quality = 'high' | 'medium' | 'low'
+export const QUALITY = {
+  high: { dprMax: 2, shadow: 2048, seg: 32, contact: 1024 },
+  medium: { dprMax: 1.5, shadow: 1024, seg: 20, contact: 512 },
+  low: { dprMax: 1, shadow: 512, seg: 12, contact: 256 },
+} as const
+
+// ── Geometry cache: one BufferGeometry per (shape,size,lod) shared by all instances ──
+const geoCache = new Map<string, THREE.BufferGeometry>()
+export function geometryFor(p: Primitive, q: Quality): THREE.BufferGeometry {
+  const seg = QUALITY[q].seg
+  const key = `${p.shape}:${p.size.join(',')}:${seg}`
+  let g = geoCache.get(key)
+  if (!g) {
+    const s = p.size
+    switch (p.shape) {
+      case 'box': g = new THREE.BoxGeometry(s[0], s[1], s[2]); break
+      case 'cylinder': g = new THREE.CylinderGeometry(s[0], s[1], s[2], seg); break
+      case 'sphere': g = new THREE.SphereGeometry(s[0], seg, Math.max(8, seg / 2)); break
+      case 'capsule': g = new THREE.CapsuleGeometry(s[0], s[1], Math.max(4, seg / 4), seg); break
+      case 'cone': g = new THREE.ConeGeometry(s[0], s[1], s[2] ?? seg); break
+      case 'torus': g = new THREE.TorusGeometry(s[0], s[1], Math.max(8, seg / 2), seg * 2); break
+      case 'plane': g = new THREE.PlaneGeometry(s[0], s[1]); break
+    }
+    geoCache.set(key, g!)
+  }
+  return g!
+}
+
+// ── Material cache ──
+const matCache = new Map<string, THREE.Material>()
+const BASE: Record<MaterialKind, { metalness: number; roughness: number; clearcoat?: number }> = {
+  plastic: { metalness: 0, roughness: 0.5 }, aluminium: { metalness: 0.95, roughness: 0.32 }, carbon: { metalness: 0.4, roughness: 0.38, clearcoat: 0.6 },
+  rubber: { metalness: 0, roughness: 0.95 }, ceramic: { metalness: 0.05, roughness: 0.18, clearcoat: 1 },
+}
+const FINISH: Record<Finish, { r: number; m: number; c: number }> = { matte: { r: 0.3, m: 0, c: 0 }, satin: { r: 0, m: 0, c: 0 }, gloss: { r: -0.28, m: 0, c: 0.8 }, brushed: { r: -0.05, m: 0.3, c: 0 } }
+export type Highlight = 'none' | 'hover' | 'selected'
+
+export function materialFor(o: { color: string; material: MaterialKind; finish: Finish; highlight: Highlight; xray: boolean; fixedRough?: number }): THREE.Material {
+  const key = JSON.stringify(o)
+  let m = matCache.get(key)
+  if (!m) {
+    const b = BASE[o.material]; const f = FINISH[o.finish]
+    const mat = new THREE.MeshPhysicalMaterial({
+      color: o.color, metalness: Math.min(1, b.metalness + f.m), roughness: Math.min(1, Math.max(0.05, o.fixedRough ?? b.roughness + f.r)), clearcoat: Math.min(1, (b.clearcoat ?? 0) + f.c), clearcoatRoughness: 0.2,
+      transparent: o.xray, opacity: o.xray ? 0.22 : 1, depthWrite: !o.xray,
+    })
+    if (o.highlight !== 'none') { mat.emissive = new THREE.Color('#6935E5'); mat.emissiveIntensity = o.highlight === 'selected' ? 0.55 : 0.22 }
+    m = mat; matCache.set(key, m)
+  }
+  return m
+}
+export const darkMaterial = (xray: boolean, hl: Highlight) => materialFor({ color: '#1B2036', material: 'plastic', finish: 'satin', highlight: hl, xray })
+export const glassMaterial = () => materialFor({ color: '#6FA0FF', material: 'ceramic', finish: 'gloss', highlight: 'none', xray: false })
+
+// ── Face textures ──
+const faceCache = new Map<string, THREE.CanvasTexture>()
+export function faceTexture(kind: FaceKind, color: string): THREE.CanvasTexture {
+  const key = `${kind}:${color}`
+  let t = faceCache.get(key)
+  if (!t) {
+    const c = document.createElement('canvas'); c.width = 256; c.height = 144
+    const x = c.getContext('2d')!
+    x.fillStyle = '#0C1228'; x.fillRect(0, 0, 256, 144)
+    x.fillStyle = color; x.strokeStyle = color; x.lineWidth = 9; x.lineCap = 'round'; x.shadowColor = color; x.shadowBlur = 14
+    const ell = (cx: number, cy: number, rx: number, ry: number) => { x.beginPath(); x.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); x.fill() }
+    if (kind === 'eyes') { ell(88, 62, 20, 28); ell(168, 62, 20, 28) }
+    if (kind === 'visor') { x.beginPath(); x.roundRect(36, 48, 184, 34, 17); x.fill() }
+    if (kind === 'dots') { [60, 100, 140, 180].forEach(cx => ell(cx, 72, 9, 9)) }
+    if (kind === 'smile') { ell(90, 54, 14, 14); ell(166, 54, 14, 14); x.beginPath(); x.arc(128, 78, 36, 0.2 * Math.PI, 0.8 * Math.PI); x.stroke() }
+    if (kind === 'wave') { x.beginPath(); for (let i = 0; i <= 200; i += 4) { const px = 28 + i; const py = 72 + Math.sin(i / 14) * 22; i === 0 ? x.moveTo(px, py) : x.lineTo(px, py) } x.stroke() }
+    t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; faceCache.set(key, t)
+  }
+  return t
+}
+
+export function disposeResources() {
+  geoCache.forEach(g => g.dispose()); geoCache.clear()
+  matCache.forEach(m => m.dispose()); matCache.clear()
+  faceCache.forEach(t => t.dispose()); faceCache.clear()
+}
+
+export function detectWebGL(): { ok: boolean; reason?: string } {
+  try {
+    const c = document.createElement('canvas')
+    const gl = c.getContext('webgl2') || c.getContext('webgl')
+    if (!gl) return { ok: false, reason: 'WebGL is not available in this browser or device.' }
+    return { ok: true }
+  } catch { return { ok: false, reason: 'WebGL initialisation failed.' } }
+}
+export function initialQuality(): Quality {
+  const coarse = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches
+  const cores = navigator.hardwareConcurrency ?? 4
+  return coarse || cores <= 4 ? 'medium' : 'high'
+}

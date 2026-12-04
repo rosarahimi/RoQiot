@@ -1,0 +1,2 @@
+export const STATUSES: Record<string, string> = { draft: 'Draft', submitted: 'Submitted', under_engineering_review: 'Under Engineering Review', quotation_ready: 'Quotation Ready', awaiting_approval: 'Awaiting Approval', approved: 'Approved', in_production: 'In Production', quality_testing: 'Quality Testing', ready_for_delivery: 'Ready for Delivery', delivered: 'Delivered', declined: 'Declined', cancelled: 'Cancelled' }
+export const StatusBadge = ({ s }: { s: string }) => <span className="badge">{STATUSES[s] ?? s}</span>

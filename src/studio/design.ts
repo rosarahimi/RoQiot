@@ -1,0 +1,160 @@
+import * as THREE from 'three'
+import { getPart, PARTS } from './registry'
+import type { Design, PlacedPart, Vec3, DesignGlobal, Socket } from './types'
+
+export const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36))
+export const DEFAULT_GLOBAL: DesignGlobal = { bodyColor: '#F4EEFF', accentColor: '#9100EA', material: 'plastic', finish: 'satin', face: 'eyes', capabilities: [] }
+
+export function newDesign(name = 'Untitled robot', family = 'modular'): Design {
+  const now = new Date().toISOString()
+  return { schema: 1, id: uid(), name, family, parts: [], global: { ...DEFAULT_GLOBAL }, meta: { createdAt: now, updatedAt: now, rev: 0, ownerId: null } }
+}
+
+export const children = (d: Design, parentUid: string | null) => d.parts.filter(p => p.parentUid === parentUid)
+export const rootPart = (d: Design) => d.parts.find(p => p.parentUid === null)
+export const findPart = (d: Design, id: string | null) => (id ? d.parts.find(p => p.uid === id) : undefined)
+export const scaledSocketPos = (s: Socket, scale: Vec3): Vec3 => [s.pos[0] * scale[0], s.pos[1] * scale[1], s.pos[2] * scale[2]]
+
+export function occupiedSockets(d: Design, partUid: string): Set<string> {
+  return new Set(d.parts.filter(p => p.parentUid === partUid && p.socketId).map(p => p.socketId!))
+}
+
+export interface SocketRef { partUid: string; socketId: string; world: THREE.Vector3; socket: Socket; free: boolean }
+
+/** World transform of every placed part (matches PartMesh rendering: socket position/rotation, then part-local scale for its own geometry). */
+export function worldMatrices(d: Design): Map<string, THREE.Matrix4> {
+  const out = new Map<string, THREE.Matrix4>()
+  const walk = (p: PlacedPart, parent: THREE.Matrix4) => {
+    const m = parent.clone()
+    if (p.parentUid && p.socketId) {
+      const par = findPart(d, p.parentUid)!
+      const sock = getPart(par.defId).sockets.find(s => s.id === p.socketId)
+      if (sock) {
+        const sp = scaledSocketPos(sock, par.scale)
+        m.multiply(new THREE.Matrix4().compose(new THREE.Vector3(...sp), new THREE.Quaternion().setFromEuler(new THREE.Euler(...(sock.rot ?? [0, 0, 0]))), new THREE.Vector3(1, 1, 1)))
+      }
+    }
+    out.set(p.uid, m)
+    children(d, p.uid).forEach(c => walk(c, m))
+  }
+  const root = rootPart(d)
+  if (root) walk(root, new THREE.Matrix4())
+  return out
+}
+
+export function allSockets(d: Design): SocketRef[] {
+  const mats = worldMatrices(d)
+  const refs: SocketRef[] = []
+  for (const p of d.parts) {
+    const occ = occupiedSockets(d, p.uid); const m = mats.get(p.uid); if (!m) continue
+    for (const s of getPart(p.defId).sockets) {
+      const world = new THREE.Vector3(...scaledSocketPos(s, p.scale)).applyMatrix4(m)
+      refs.push({ partUid: p.uid, socketId: s.id, world, socket: s, free: !occ.has(s.id) })
+    }
+  }
+  return refs
+}
+
+/** Free sockets on the current design that accept the given part definition. */
+export function compatibleSockets(d: Design, defId: string): SocketRef[] {
+  const def = getPart(defId)
+  if (def.attach.length === 0) return []
+  return allSockets(d).filter(r => r.free && def.attach.includes(r.socket.type))
+}
+
+export type EditResult = { ok: true; design: Design; uid: string } | { ok: false; error: string }
+
+const touch = (d: Design): Design => ({ ...d, meta: { ...d.meta, updatedAt: new Date().toISOString(), rev: d.meta.rev + 1 } })
+
+export function addPart(d: Design, defId: string, target?: { partUid: string; socketId: string }, preferParent?: string | null): EditResult {
+  const def = getPart(defId)
+  if (def.attach.length === 0) {
+    // Root part: starting a new robot body replaces nothing silently — require empty design or explicit replace.
+    if (rootPart(d)) return { ok: false, error: 'This robot already has a body. Select it and use Replace to swap the body.' }
+    const part: PlacedPart = { uid: uid(), defId, parentUid: null, socketId: null, scale: [1, 1, 1] }
+    return { ok: true, design: touch({ ...d, parts: [part] }), uid: part.uid }
+  }
+  if (!rootPart(d)) return { ok: false, error: 'Start with a body or chassis first.' }
+  let t = target
+  if (t) {
+    const ref = allSockets(d).find(r => r.partUid === t!.partUid && r.socketId === t!.socketId)
+    if (!ref || !ref.free) return { ok: false, error: 'That attachment point is already occupied.' }
+    if (!def.attach.includes(ref.socket.type)) return { ok: false, error: `${def.name} cannot attach to a “${ref.socket.type}” point.` }
+  } else {
+    const cands = compatibleSockets(d, defId)
+    if (!cands.length) return { ok: false, error: `No free compatible attachment point for ${def.name}.` }
+    const pref = cands.find(c => c.partUid === preferParent) ?? cands[0]
+    t = { partUid: pref.partUid, socketId: pref.socketId }
+  }
+  const part: PlacedPart = { uid: uid(), defId, parentUid: t.partUid, socketId: t.socketId, scale: [1, 1, 1] }
+  return { ok: true, design: touch({ ...d, parts: [...d.parts, part] }), uid: part.uid }
+}
+
+export function descendants(d: Design, id: string): string[] {
+  const out: string[] = []; const stack = [id]
+  while (stack.length) { const cur = stack.pop()!; for (const c of children(d, cur)) { out.push(c.uid); stack.push(c.uid) } }
+  return out
+}
+
+export function removePart(d: Design, id: string): Design {
+  const gone = new Set([id, ...descendants(d, id)])
+  return touch({ ...d, parts: d.parts.filter(p => !gone.has(p.uid)) })
+}
+
+/** Replace a part's definition in place. Children stay only if the new part has the same socket id with a compatible type. */
+export function replacePart(d: Design, id: string, newDefId: string): EditResult {
+  const old = findPart(d, id); if (!old) return { ok: false, error: 'Part not found.' }
+  const nd = getPart(newDefId); const od = getPart(old.defId)
+  if (od.category !== nd.category && !(od.attach.length === 0 && nd.attach.length === 0)) return { ok: false, error: 'Replacement must be in the same category.' }
+  if (old.parentUid) {
+    const par = findPart(d, old.parentUid)!
+    const sock = getPart(par.defId).sockets.find(s => s.id === old.socketId)
+    if (sock && !nd.attach.includes(sock.type)) return { ok: false, error: `${nd.name} cannot attach to this point.` }
+  }
+  const keep = new Set<string>([id]); const stack = [id]
+  while (stack.length) {
+    const cur = stack.pop()!
+    const curPart = cur === id ? { ...old, defId: newDefId } : findPart(d, cur)!
+    const sockets = getPart(curPart.defId).sockets
+    for (const c of children(d, cur)) {
+      const s = sockets.find(x => x.id === c.socketId)
+      if (s && getPart(c.defId).attach.includes(s.type)) { keep.add(c.uid); stack.push(c.uid) }
+    }
+  }
+  const parts = d.parts.filter(p => keep.has(p.uid)).map(p => (p.uid === id ? { ...p, defId: newDefId, scale: clampScale(nd, p.scale) } : p))
+  return { ok: true, design: touch({ ...d, parts }), uid: id }
+}
+
+export const clampScale = (def: { scaleRange: [number, number] }, s: Vec3): Vec3 =>
+  s.map(v => Math.min(def.scaleRange[1], Math.max(def.scaleRange[0], v))) as Vec3
+
+export function updatePart(d: Design, id: string, patch: Partial<Pick<PlacedPart, 'scale' | 'color' | 'material' | 'finish'>>): Design {
+  return touch({ ...d, parts: d.parts.map(p => p.uid === id ? { ...p, ...patch, scale: patch.scale ? clampScale(getPart(p.defId), patch.scale) : p.scale } : p) })
+}
+
+export function duplicateDesign(d: Design, name?: string): Design {
+  const map = new Map(d.parts.map(p => [p.uid, uid()]))
+  const now = new Date().toISOString()
+  return { ...d, id: uid(), name: name ?? `${d.name} (copy)`, parts: d.parts.map(p => ({ ...p, uid: map.get(p.uid)!, parentUid: p.parentUid ? map.get(p.parentUid)! : null })), meta: { createdAt: now, updatedAt: now, rev: 0, ownerId: d.meta.ownerId } }
+}
+
+export function mobilityOf(d: Design): 'Wheeled' | 'Tracked' | 'Legged' | 'Stationary' | 'Mixed (unsupported)' {
+  const cats = new Set(d.parts.map(p => getPart(p.defId).category))
+  const kinds = ['wheel', 'track', 'leg'].filter(k => cats.has(k as never))
+  if (kinds.length > 1) return 'Mixed (unsupported)'
+  return kinds[0] === 'wheel' ? 'Wheeled' : kinds[0] === 'track' ? 'Tracked' : kinds[0] === 'leg' ? 'Legged' : 'Stationary'
+}
+
+/** Runtime guard for designs loaded from storage / cloud (never trust persisted JSON). */
+export function isValidDesign(x: unknown): x is Design {
+  const d = x as Design
+  if (!d || d.schema !== 1 || typeof d.id !== 'string' || !Array.isArray(d.parts) || !d.global || !d.meta) return false
+  const ids = new Set(d.parts.map(p => p.uid))
+  return d.parts.every(p => typeof p.uid === 'string' && PARTS.some(def => def.id === p.defId) && (p.parentUid === null || ids.has(p.parentUid)) && Array.isArray(p.scale) && p.scale.length === 3)
+}
+
+export function exportComponentList(d: Design): string {
+  const rows = ['uid,definition,name,category,parent,socket']
+  for (const p of d.parts) { const g = getPart(p.defId); rows.push([p.uid, p.defId, `"${g.name}"`, g.category, p.parentUid ?? '', p.socketId ?? ''].join(',')) }
+  return rows.join('\n')
+}
