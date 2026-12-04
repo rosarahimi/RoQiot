@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import type { Session, User } from '@supabase/supabase-js'
-import { supabase } from './supabase'
+import { emailReturn, supabase } from './supabase'
 
 interface AuthState { ready: boolean; session: Session | null; user: User | null; roles: string[]; isStaff: boolean }
 const Ctx = createContext<AuthState>({ ready: false, session: null, user: null, roles: [], isStaff: false })
@@ -10,7 +10,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!supabase) return
     // "Remember this device" unchecked => session ends when the browser session ends.
-    if (localStorage.getItem('roqiot.remember') === '0' && !sessionStorage.getItem('roqiot.alive')) void supabase.auth.signOut({ scope: 'local' })
+    if (!emailReturn?.code && localStorage.getItem('roqiot.remember') === '0' && !sessionStorage.getItem('roqiot.alive')) void supabase.auth.signOut({ scope: 'local' })
     sessionStorage.setItem('roqiot.alive', '1')
     let alive = true
     const load = async (session: Session | null) => {
