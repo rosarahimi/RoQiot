@@ -1,49 +1,163 @@
 import { useEffect, useRef, useState } from 'react'
-import { contactSchema } from '../lib/validation'
+import { Link, useLocation } from 'react-router-dom'
+import { contactSchema, type ContactInput } from '../lib/validation'
+import { useAuth } from '../lib/auth'
 import { supabase } from '../lib/supabase'
 import { config } from '../lib/config'
 
-declare global { interface Window { turnstile?: { render: (el: HTMLElement, o: Record<string, unknown>) => string; reset: (id?: string) => void } } }
+interface Turnstile {
+  render: (el: HTMLElement, options: Record<string, unknown>) => string
+  reset: (id: string) => void
+  remove: (id: string) => void
+}
+declare global { interface Window { turnstile?: Turnstile } }
 
-export default function InquiryForm({ topic = 'general', kind = 'contact' }: { topic?: string; kind?: 'contact' | 'partnership' }) {
-  const [f, setF] = useState({ name: '', email: '', phone: '', topic, message: '', consent: false })
-  const [errs, setErrs] = useState<Record<string, string>>({})
-  const [state, setState] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle'); const [msg, setMsg] = useState('')
-  const [token, setToken] = useState(''); const box = useRef<HTMLDivElement>(null); const wid = useRef<string | undefined>(undefined)
-  const ready = Boolean(supabase && config.turnstileSiteKey)
+const TOPICS: Record<ContactInput['topic'], string> = {
+  general: 'General', business: 'Business inquiry', demo: 'Demo request',
+  partnership: 'Partnership', support: 'Support', press: 'Press',
+}
+
+export default function InquiryForm({ topic = 'general', kind = 'contact', robot }: {
+  topic?: ContactInput['topic']; kind?: 'contact' | 'partnership'; robot?: string
+}) {
+  const { user, ready: authReady } = useAuth()
+  const location = useLocation()
+  const [form, setForm] = useState({ name: '', email: '', phone: '', topic, message: '', consent: false })
+  const [errors, setErrors] = useState<Record<string, string>>({})
+  const [sending, setSending] = useState(false)
+  const [receipt, setReceipt] = useState<string | null>(null)
+  const [message, setMessage] = useState('')
+  const [captchaError, setCaptchaError] = useState(false)
+  const [token, setToken] = useState('')
+  const box = useRef<HTMLDivElement>(null)
+  const widget = useRef<string | undefined>(undefined)
+  const pendingId = useRef<string | undefined>(undefined)
+  const verifiedEmail = user?.email_confirmed_at ? user.email : undefined
+  const guest = Boolean(supabase && config.turnstileSiteKey && !verifiedEmail)
+  const authLink = '/auth?' + new URLSearchParams({ next: location.pathname + location.search })
 
   useEffect(() => {
-    if (!config.turnstileSiteKey) return
-    const mount = () => { if (box.current && window.turnstile && !wid.current) wid.current = window.turnstile.render(box.current, { sitekey: config.turnstileSiteKey, callback: setToken, 'expired-callback': () => setToken('') }) }
-    if (window.turnstile) mount(); else { const s = document.createElement('script'); s.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'; s.async = true; s.onload = mount; document.head.appendChild(s) }
-  }, [])
+    if (!guest) return
+    let active = true
+    const mount = () => {
+      if (active && box.current && window.turnstile && !widget.current) {
+        widget.current = window.turnstile.render(box.current, {
+          sitekey: config.turnstileSiteKey,
+          callback: (value: string) => { setToken(value); setCaptchaError(false) },
+          'expired-callback': () => setToken(''),
+          'error-callback': () => { setCaptchaError(true); setToken('') },
+        })
+      }
+    }
+    const failure = () => { if (active) setCaptchaError(true) }
+    let script = document.querySelector<HTMLScriptElement>('script[data-roqiot-turnstile]')
+    if (!script) {
+      script = document.createElement('script')
+      script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'
+      script.async = true
+      script.dataset.roqiotTurnstile = 'true'
+      document.head.appendChild(script)
+    }
+    script.addEventListener('load', mount)
+    script.addEventListener('error', failure)
+    mount()
+    return () => {
+      active = false
+      script.removeEventListener('load', mount)
+      script.removeEventListener('error', failure)
+      if (widget.current) window.turnstile?.remove(widget.current)
+      widget.current = undefined
+    }
+  }, [guest])
 
-  async function submit(e: React.FormEvent) {
-    e.preventDefault()
-    const p = contactSchema.safeParse(f)
-    if (!p.success) { setErrs(Object.fromEntries(p.error.issues.map(i => [String(i.path[0]), i.message]))); return }
-    setErrs({})
-    if (!ready || !supabase) return
-    if (!token) { setErrs({ captcha: 'Please complete the spam check.' }); return }
-    setState('sending')
-    const { data, error } = await supabase.functions.invoke('submit-inquiry', { body: { ...p.data, kind, turnstileToken: token } })
-    if (error || !data?.ok) { setState('error'); setMsg(data?.error ?? error?.message ?? 'Submission failed.'); window.turnstile?.reset(wid.current); setToken(''); return }
-    setState('sent')
+  function change<K extends keyof typeof form>(key: K, value: (typeof form)[K]) {
+    setForm(previous => ({ ...previous, [key]: value }))
   }
-  if (state === 'sent') return <p className="notice ok" role="status">Thank you. Your message has been received and a ROQIOT team member will review it.</p>
-  const F = (k: keyof typeof f, label: string, props: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
-    <label className="field"><span>{label}</span><input value={f[k] as string} onChange={e => setF({ ...f, [k]: e.target.value })} aria-invalid={!!errs[k]} aria-describedby={errs[k] ? `e-${k}` : undefined} {...props} />{errs[k] && <em id={`e-${k}`} className="err">{errs[k]}</em>}</label>)
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault()
+    if (sending || !supabase || !(verifiedEmail || guest)) return
+    const result = contactSchema.safeParse({ ...form, email: verifiedEmail || form.email })
+    if (!result.success) {
+      setErrors(Object.fromEntries(result.error.issues.map(issue => [String(issue.path[0]), issue.message])))
+      return
+    }
+    setErrors({})
+    setMessage('')
+    if (guest && !token) { setErrors({ captcha: 'Please complete the spam check.' }); return }
+    setSending(true)
+    const input = result.data
+    const body = robot ? `Robot: ${robot}\n\n${input.message}` : input.message
+    try {
+      if (verifiedEmail) {
+        pendingId.current ??= crypto.randomUUID()
+        const { data, error } = await supabase.rpc('submit_verified_inquiry', {
+          p_id: pendingId.current, p_kind: kind, p_name: input.name, p_phone: input.phone || null,
+          p_topic: input.topic, p_message: body, p_consent: input.consent,
+        })
+        if (error) {
+          setMessage(error.code === 'P0429' ? 'You have reached the hourly limit. Please try again later.'
+            : error.code === '42501' ? 'Sign in with a verified email address and try again.'
+            : 'We could not send your inquiry. Please try again.')
+          return
+        }
+        if (typeof data !== 'string') { setMessage('We could not confirm receipt. Please try again.'); return }
+        setReceipt(data)
+      } else {
+        const { data, error } = await supabase.functions.invoke('submit-inquiry', { body: { ...input, message: body, kind, turnstileToken: token } })
+        if (error || !data?.ok) {
+          setMessage('The inquiry could not be sent. Please complete the spam check and try again, or sign in.')
+          if (widget.current) window.turnstile?.reset(widget.current)
+          setToken('')
+          return
+        }
+        setReceipt('')
+      }
+    } catch {
+      setMessage('The connection was interrupted. Please try again.')
+    } finally {
+      setSending(false)
+    }
+  }
+
+  if (receipt !== null) return <div className="notice ok" role="status"><p>Your inquiry was received by ROQIOT.</p>{receipt && <p>Reference: <code>{receipt}</code></p>}</div>
+  if (!supabase) return <p className="notice warn">Online inquiries are unavailable on this deployment.</p>
+  if (!authReady) return <p className="muted" role="status">Checking account…</p>
+  if (!verifiedEmail && !guest) return <div className="notice"><p>Sign in with a verified email to send an inquiry and receive a reference.</p><Link className="btn btn-primary" to={authLink}>Sign in to send an inquiry</Link></div>
+
+  const fields = (['name', 'email', 'phone'] as const).map(key => (
+    <label className="field" key={key}>
+      <span>{{name:'Full name *',email:'Email *',phone:'Phone (optional)'}[key]}</span>
+      <input value={key === 'email' && verifiedEmail ? verifiedEmail : form[key]} readOnly={key === 'email' && Boolean(verifiedEmail)}
+        type={{name:'text',email:'email',phone:'tel'}[key]} autoComplete={{name:'name',email:'email',phone:'tel'}[key]}
+        autoCapitalize={key === 'name' ? 'words' : 'none'} maxLength={{name:120,email:254,phone:32}[key]}
+        onChange={event => change(key, event.target.value)} aria-invalid={Boolean(errors[key])} aria-describedby={errors[key] ? `inq-${key}` : undefined} />
+      {errors[key] && <em id={`inq-${key}`} className="err">{errors[key]}</em>}
+    </label>
+  ))
+
   return (
     <form onSubmit={submit} noValidate className="stack form">
-      {!ready && <p className="notice warn">The inquiry service is not connected in this deployment (backend and spam protection must be configured), so this form cannot send messages yet.</p>}
-      <div className="grid2">{F('name', 'Full name *', { autoComplete: 'name' })}{F('email', 'Email *', { type: 'email', autoComplete: 'email' })}</div>
-      <div className="grid2">{F('phone', 'Phone (optional, international format)', { type: 'tel', autoComplete: 'tel' })}
-        <label className="field"><span>Topic</span><select value={f.topic} onChange={e => setF({ ...f, topic: e.target.value })}><option value="general">General</option><option value="business">Business inquiry</option><option value="partnership">Partnership</option><option value="support">Support</option><option value="press">Press</option></select></label></div>
-      <label className="field"><span>Message *</span><textarea rows={6} value={f.message} onChange={e => setF({ ...f, message: e.target.value })} aria-invalid={!!errs.message} />{errs.message && <em className="err">{errs.message}</em>}</label>
-      <label className="check"><input type="checkbox" checked={f.consent} onChange={e => setF({ ...f, consent: e.target.checked })} /><span>I agree that NAJAH AI may process this information to respond to my inquiry. See the <a href={`${import.meta.env.BASE_URL}legal/privacy`}>Privacy Policy</a>.</span></label>
-      {errs.consent && <em className="err">{errs.consent}</em>}
-      <div ref={box} />{errs.captcha && <em className="err">{errs.captcha}</em>}
-      {state === 'error' && <p className="notice err" role="alert">{msg}</p>}
-      <button className="btn btn-primary" disabled={!ready || state === 'sending'}>{state === 'sending' ? 'Sending…' : 'Send message'}</button>
-    </form>)
+      {robot && <p className="muted">Robot: {robot}</p>}
+      <fieldset className="stack" disabled={sending} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
+        <div className="grid2">{fields.slice(0, 2)}</div>
+        <div className="grid2">{fields[2]}
+          <label className="field"><span>Topic</span><select value={form.topic} onChange={event => change('topic', event.target.value as ContactInput['topic'])}>
+            {Object.entries(TOPICS).filter(([key]) => kind !== 'partnership' || key === 'partnership').map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </select></label>
+        </div>
+        <label className="field"><span>Message *</span><textarea rows={6} maxLength={4000} value={form.message} onChange={event => change('message', event.target.value)} aria-invalid={Boolean(errors.message)} aria-describedby={errors.message ? 'inq-message' : undefined} />
+          {errors.message && <em id="inq-message" className="err">{errors.message}</em>}
+        </label>
+        <label className="check"><input type="checkbox" checked={form.consent} onChange={event => change('consent', event.target.checked)} /><span>I agree that NAJAH AI may process this information to respond. <Link to="/legal/privacy">Privacy Policy</Link></span></label>
+        {errors.consent && <em className="err" role="alert">{errors.consent}</em>}
+      </fieldset>
+      {guest && <div ref={box} />}
+      {guest && <Link to={authLink}>Use a verified account instead</Link>}
+      {captchaError && <p className="notice warn" role="alert">The spam check is unavailable. Please sign in to continue.</p>}
+      {errors.captcha && <p className="notice warn" role="alert">{errors.captcha}</p>}
+      {message && <p className="notice err" role="alert">{message}</p>}
+      <button className="btn btn-primary" disabled={sending || (guest && captchaError)}>{sending ? 'Sending…' : 'Send inquiry'}</button>
+    </form>
+  )
 }

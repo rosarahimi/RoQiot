@@ -5,7 +5,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 const ALLOWED_ORIGINS = (Deno.env.get('ALLOWED_ORIGINS') ?? 'https://rosarahimi.github.io,https://roqiot.najahai.com').split(',')
 const cors = (o: string | null) => ({ 'Access-Control-Allow-Origin': o && ALLOWED_ORIGINS.includes(o) ? o : ALLOWED_ORIGINS[0], 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Vary': 'Origin' })
 const json = (b: unknown, s: number, o: string | null) => new Response(JSON.stringify(b), { status: s, headers: { ...cors(o), 'Content-Type': 'application/json' } })
-const TOPICS = ['general', 'business', 'partnership', 'support', 'press']
+const TOPICS = ['general', 'business', 'demo', 'partnership', 'support', 'press']
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 Deno.serve(async req => {
@@ -17,7 +17,7 @@ Deno.serve(async req => {
 
   const name = String(b.name ?? '').trim(), email = String(b.email ?? '').trim().toLowerCase(), phone = String(b.phone ?? '').trim(), topic = String(b.topic ?? ''), message = String(b.message ?? '').trim()
   const kind = b.kind === 'partnership' ? 'partnership' : 'contact'
-  if (name.length < 2 || name.length > 120 || !EMAIL.test(email) || email.length > 254 || phone.length > 32 || !TOPICS.includes(topic) || message.length < 10 || message.length > 4000 || b.consent !== true)
+  if (name.length < 2 || name.length > 120 || !EMAIL.test(email) || email.length > 254 || phone.length > 32 || !TOPICS.includes(topic) || message.length < 10 || message.length > 4200 || b.consent !== true)
     return json({ ok: false, error: 'Please check the form fields.' }, 422, origin)
 
   const ip = req.headers.get('cf-connecting-ip') ?? req.headers.get('x-forwarded-for')?.split(',')[0].trim() ?? 'unknown'

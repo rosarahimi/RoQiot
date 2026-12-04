@@ -19,8 +19,8 @@ export default function Home() {
           <div>
             <p className="eyebrow">Robotics by NAJAH AI · United Arab Emirates</p>
             <h1>Design the robot you imagine. <span className="grad">Engineered into reality.</span></h1>
-            <p className="lead">ROQIOT is building intelligent robots, with the long-term ambition of designing, developing, manufacturing, distributing and supporting humanoid robots for homes, companies and workplaces. Start today in Robot Studio, a live 3D workspace where you assemble and customise your own robot.</p>
-            <div className="row"><Link className="btn btn-primary btn-lg" to="/studio">{t('cta.build')}</Link><Link className="btn btn-lg" to="/robots">{t('cta.explore')}</Link></div>
+            <p className="lead">ROQIOT develops modular robotics concepts and explores how humanoid robots could serve homes and workplaces. Assemble and test a concept in Robot Studio, or contact our team about a demonstration.</p>
+            <div className="row"><Link className="btn btn-primary btn-lg" to="/studio">{t('cta.build')}</Link><Link className="btn btn-lg" to="/robots">{t('cta.explore')}</Link><Link className="btn btn-lg" to="/contact?topic=demo">Request a demo</Link></div>
           </div>
           <div className="orbit" aria-hidden="true">
             <span className="ring r1" /><span className="ring r2" /><span className="ring r3" />
@@ -33,13 +33,13 @@ export default function Home() {
       <section className="section container">
         <header className="section-head"><h2>Robot categories</h2><Link to="/robots">All robots →</Link></header>
         <div className="cards">{CATEGORIES.map(c => <Link key={c.id} to={`/robots?category=${c.id}`} className="card"><h3>{c.name}</h3><p>{c.blurb}</p></Link>)}</div>
-        <p className="muted small">The catalogue currently lists concepts and research platforms. No ROQIOT robot is offered for sale until NAJAH AI verifies and publishes it.</p>
+        <p className="muted small">The catalogue identifies concepts, research platforms and any products verified for sale by NAJAH AI.</p>
       </section>
 
       <section className="section alt">
         <div className="container split">
           <div><p className="eyebrow">Robot Studio</p><h2>A real-time 3D robot workshop in your browser</h2>
-            <p>Drag components onto a live 3D robot, snap them to attachment points, change materials and colours, and watch compatibility checks respond instantly. Designs save automatically, work offline, and sync to your private account across devices.</p>
+            <p>Drag components onto a live 3D robot, snap them to attachment points, change materials and colours, and watch compatibility checks respond instantly. Designs save automatically, work offline, and can sync to your private account when signed in.</p>
             <ul className="ticks"><li>Orbit, zoom and pan with mouse or touch; front, side and top views</li><li>Modular heads, bodies, arms, wheels, tracks, sensors and more</li><li>Automatic saving, undo/redo and version history</li><li>Submit a finished design for engineering review and quotation</li></ul>
             <Link className="btn btn-primary" to="/studio">Open Robot Studio</Link></div>
           <div className="feature-shot">{ROBOTS.filter(r => r.template).slice(0, 4).map(r => <Link key={r.id} to={`/studio?template=${r.template}`} className="shot"><img src={robotImg(r.id)!} alt={`3D render of ${r.name}`} loading="lazy" onError={e => ((e.target as HTMLImageElement).style.display = 'none')} /><span>{r.name}</span></Link>)}</div>

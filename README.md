@@ -33,6 +33,10 @@ Without Supabase the public pages and Robot Studio work; designs autosave to Ind
 ## Backend setup (Supabase)
 See [`docs/BACKEND.md`](docs/BACKEND.md). Summary: create a project → `supabase db push` (applies `supabase/migrations`) → deploy `submit-inquiry` and set `TURNSTILE_SECRET_KEY` → set Auth options → add the public URL + anon key as GitHub Actions **variables** → grant the first admin role by SQL.
 
+## Inquiries and public content
+
+Visitors with a verified email can request a demonstration or submit an inquiry. The form returns a reference that staff can search for in the inquiry details. Guest submission requires the deployed Edge Function and Turnstile credentials. The Robots and Media pages read published entries from their Supabase tables; the Robots page also shows the repository’s concept and research entries. Publish factual listings from the staff panel once approved by NAJAH AI.
+
 ## Deployment
 `.github/workflows/deploy.yml` runs typecheck, unit tests, RLS tests, builds and deploys to Pages. Enable **Settings → Pages → Source: GitHub Actions**. `scripts/postbuild.mjs` creates `404.html` (SPA fallback), `sitemap.xml` and `robots.txt`. For the custom domain set `VITE_BASE=/`, `VITE_SITE_URL=https://roqiot.najahai.com`, add a `CNAME` and DNS record.
 

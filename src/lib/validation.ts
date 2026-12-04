@@ -17,9 +17,9 @@ export function parseIdentifier(raw: string): { kind: 'email' | 'phone'; value: 
 
 export const contactSchema = z.object({
   name: z.string().trim().min(2, 'Enter your name').max(120),
-  email: emailSchema,
+  email: emailSchema.max(254),
   phone: z.string().trim().max(32).optional().or(z.literal('')),
-  topic: z.enum(['general', 'business', 'partnership', 'support', 'press']),
+  topic: z.enum(['general', 'business', 'demo', 'partnership', 'support', 'press']),
   message: z.string().trim().min(10, 'Please write at least 10 characters').max(4000),
   consent: z.literal(true, { message: 'Consent is required to process your inquiry' }),
 })

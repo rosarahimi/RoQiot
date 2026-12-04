@@ -12,7 +12,8 @@ const COUNTRY = [['+971', 'UAE +971'], ['+966', 'Saudi +966'], ['+974', 'Qatar +
 export default function Auth() {
   useSeo('Sign in')
   const nav = useNavigate(); const [sp] = useSearchParams(); const { user } = useAuth()
-  const next = sp.get('next')?.startsWith('/') ? sp.get('next')! : '/dashboard'
+  const requestedPath = sp.get('next') ?? ''
+  const next = /^\/(?![\/\\])/.test(requestedPath) ? requestedPath : '/dashboard'
   const [mode, setMode] = useState<Mode>('signin'); const [step, setStep] = useState<Step>('identify')
   const [cc, setCc] = useState('+971'); const [id, setId] = useState(''); const [code, setCode] = useState(''); const [pw, setPw] = useState('')
   const [remember, setRemember] = useState(true); const [busy, setBusy] = useState(false); const [err, setErr] = useState(''); const [info, setInfo] = useState(''); const [cooldown, setCooldown] = useState(0)

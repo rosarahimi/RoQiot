@@ -6,13 +6,14 @@ import { useSeo } from '../lib/seo'
 import { STATUSES } from './shared'
 
 type Row = Record<string, any>
+const INQUIRY_STATUSES = { new: 'New', in_review: 'In review', replied: 'Replied', closed: 'Closed' }
 interface Section { id: string; label: string; table: string; cols: string; status?: boolean; editable?: boolean; adminOnly?: boolean; order?: string; template?: Row }
 const SECTIONS: Section[] = [
   { id: 'requests', label: 'Design requests', table: 'design_requests', cols: 'id,reference,status,quantity,country,intended_use,requirements,created_at', status: true, order: 'created_at' },
   { id: 'quotations', label: 'Quotations', table: 'quotations', cols: 'id,request_id,amount,currency,valid_until,status,customer_decision,notes,created_at', editable: true, template: { request_id: '', amount: 0, currency: 'AED', status: 'draft', notes: '' } },
   { id: 'orders', label: 'Orders', table: 'orders', cols: 'id,reference,status,owner_id,created_at', status: true },
   { id: 'support', label: 'Support requests', table: 'support_requests', cols: 'id,subject,body,status,created_at' },
-  { id: 'inquiries', label: 'Contact inquiries', table: 'contact_inquiries', cols: 'id,kind,name,email,topic,message,status,created_at' },
+  { id: 'inquiries', label: 'Contact inquiries', table: 'contact_inquiries', cols: 'id,kind,name,email,phone,topic,message,status,created_at', status: true },
   { id: 'products', label: 'Products', table: 'products', cols: 'id,slug,name,category,status,summary,published', editable: true, template: { slug: '', name: '', category: 'custom', status: 'concept', summary: '', published: false } },
   { id: 'categories', label: 'Categories', table: 'robot_categories', cols: 'id,slug,name,description', editable: true, template: { slug: '', name: '', description: '' }, order: 'name' },
   { id: 'components', label: 'Robot components', table: 'robot_components', cols: 'id,def_id,name,category,verified,spec', editable: true, template: { def_id: '', name: '', category: '', verified: false, spec: {} }, order: 'name' },
@@ -40,6 +41,9 @@ export default function Admin() {
 }
 
 function SectionView({ sec, isAdmin }: { sec: Section; isAdmin: boolean }) {
+  const inquiries = sec.id === 'inquiries'
+  const [detail, setDetail] = useState<Row | null>(null)
+  const [pendingStatus, setPendingStatus] = useState<string | null>(null)
   const [rows, setRows] = useState<Row[] | null>(null); const [err, setErr] = useState(''); const [edit, setEdit] = useState<{ row: Row | null; text: string } | null>(null); const [page, setPage] = useState(0)
   const PAGE = 25
   const load = useCallback(async () => {
@@ -49,9 +53,12 @@ function SectionView({ sec, isAdmin }: { sec: Section; isAdmin: boolean }) {
   useEffect(() => { void load() }, [load])
   const pk = sec.table === 'site_settings' ? 'key' : 'id'
   const setStatus = async (row: Row, status: string) => {
-    const { error } = await supabase!.from(sec.table).update({ status }).eq('id', row.id); if (error) return setErr(error.message)
-    // request_events / order_events and audit_logs are written by database triggers.
-    void load()
+    setPendingStatus(row.id)
+    const { data, error } = await supabase!.from(sec.table).update({ status }).eq('id', row.id).select('id,status').maybeSingle()
+    setPendingStatus(null)
+    if (error || !data) { setErr(error?.message ?? 'Status could not be updated.'); return }
+    if (detail?.id === row.id) setDetail({ ...detail, status })
+    await load()
   }
   const saveJson = async () => {
     try {
@@ -60,15 +67,22 @@ function SectionView({ sec, isAdmin }: { sec: Section; isAdmin: boolean }) {
     } catch { setErr('Invalid JSON.') }
   }
   const remove = async (row: Row) => { if (!isAdmin || !confirm('Delete this record?')) return; const { error } = await supabase!.from(sec.table).delete().eq(pk, row[pk]); error ? setErr(error.message) : void load() }
-  const cols = sec.cols.split(',')
+  const cols = sec.cols.split(',').filter(column => !inquiries || !['message', 'phone', 'id'].includes(column))
+  const statusOptions = inquiries ? INQUIRY_STATUSES : STATUSES
   return (
     <section aria-label={sec.label}><div className="row between"><h2>{sec.label}</h2>{sec.editable && <button className="btn btn-primary btn-sm" onClick={() => setEdit({ row: null, text: JSON.stringify(sec.template ?? {}, null, 2) })}>New</button>}</div>
       {err && <p className="notice err" role="alert">{err}</p>}
       {!rows ? <p className="muted">Loading…</p> : !rows.length ? <p className="muted">No records.</p> : (
         <div className="table-wrap"><table className="table"><thead><tr>{cols.map(c => <th key={c}>{c}</th>)}<th /></tr></thead>
-          <tbody>{rows.map((r, i) => <tr key={r[pk] ?? i}>{cols.map(c => <td key={c}>{c === 'status' && sec.status ? <select value={r.status} aria-label="Status" onChange={e => setStatus(r, e.target.value)}>{Object.entries(STATUSES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select> : typeof r[c] === 'object' && r[c] !== null ? <code>{JSON.stringify(r[c]).slice(0, 60)}</code> : String(r[c] ?? '').slice(0, 80)}</td>)}
-            <td className="row nowrap">{sec.editable && <button className="btn btn-sm" onClick={() => setEdit({ row: r, text: JSON.stringify(r, null, 2) })}>Edit</button>}{sec.editable && isAdmin && <button className="btn btn-sm btn-danger" onClick={() => remove(r)}>Delete</button>}</td></tr>)}</tbody></table></div>)}
+          <tbody>{rows.map((r, i) => <tr key={r[pk] ?? i}>{cols.map(c => <td key={c}>{c === 'status' && sec.status ? <select value={r.status} aria-label="Status" disabled={pendingStatus === r.id} onChange={e => setStatus(r, e.target.value)}>{Object.entries(statusOptions).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select> : typeof r[c] === 'object' && r[c] !== null ? <code>{JSON.stringify(r[c]).slice(0, 60)}</code> : String(r[c] ?? '').slice(0, 80)}</td>)}
+            <td className="row nowrap">{inquiries && <button className="btn btn-sm" onClick={() => setDetail(r)}>Read inquiry</button>}{sec.editable && <button className="btn btn-sm" onClick={() => setEdit({ row: r, text: JSON.stringify(r, null, 2) })}>Edit</button>}{sec.editable && isAdmin && <button className="btn btn-sm btn-danger" onClick={() => remove(r)}>Delete</button>}</td></tr>)}</tbody></table></div>)}
       <div className="row"><button className="btn btn-sm" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</button><span className="muted">Page {page + 1}</span><button className="btn btn-sm" disabled={(rows?.length ?? 0) < PAGE} onClick={() => setPage(page + 1)}>Next</button></div>
+      {detail && <section className="card stack" aria-label="Inquiry details">
+        <div className="row between"><h3>{detail.topic} inquiry</h3><button className="btn btn-sm" onClick={() => setDetail(null)}>Close details</button></div>
+        <p>From <strong>{detail.name}</strong> · {detail.email}{detail.phone && ` · ${detail.phone}`}</p>
+        <p className="muted">Reference: <code>{detail.id}</code></p>
+        <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{detail.message}</p>
+      </section>}
       {edit && <div className="modal-back" role="dialog" aria-modal="true"><div className="modal"><h3>{edit.row ? 'Edit record' : 'New record'}</h3><textarea className="code" rows={16} value={edit.text} onChange={e => setEdit({ ...edit, text: e.target.value })} aria-label="Record JSON" /><div className="row"><button className="btn btn-primary" onClick={saveJson}>Save</button><button className="btn" onClick={() => setEdit(null)}>Cancel</button></div></div></div>}
     </section>)
 }
