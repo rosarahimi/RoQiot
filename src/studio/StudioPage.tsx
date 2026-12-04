@@ -9,9 +9,11 @@ import { descendants, exportComponentList, findPart, mobilityOf, children, rootP
 import { detectWebGL, initialQuality, type Quality } from './resources'
 import { listLocal, listCloud, loadCloud, loadLocal, listVersions, loadVersion, migrateLocalToCloud } from './persistence'
 import { QuotationDialog } from './QuotationDialog'
+import { PlatformList } from './PlatformList'
 import { useAuth } from '../lib/auth'
 import { backendConfigured } from '../lib/config'
 import type { Category, Design, FaceKind, Finish, MaterialKind, PlacedPart } from './types'
+import './studio.css'
 
 const download = (name: string, data: BlobPart, type: string) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000) }
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'robot-design'
@@ -26,6 +28,7 @@ export default function StudioPage() {
   const [quality, setQuality] = useState<Quality>(initialQuality)
   const [hovered, setHovered] = useState<string | null>(null)
   const [left, setLeft] = useState(false); const [right, setRight] = useState(false)
+  const [library, setLibrary] = useState<'platforms' | 'parts'>('platforms')
   const [tab, setTab] = useState<'design' | 'part' | 'check'>('design')
   const [dialog, setDialog] = useState<null | 'quote' | 'open' | 'versions' | 'templates'>(null)
 
@@ -58,6 +61,10 @@ export default function StudioPage() {
   const totals = useMemo(() => computeTotals(st.design), [st.design])
   const sel = findPart(st.design, st.selected)
   const errors = issues.filter(i => i.severity === 'error').length
+  const platform = rootPart(st.design)
+  const familyLabel = FAMILIES.find(family => family.id === st.design.family)?.name ?? 'Modular'
+  const fitView = () => setView(current => ({ name: 'iso', nonce: current.nonce + 1 }))
+  const afterOpening = () => { setLeft(false); setRight(false); setTab('design'); fitView() }
 
   if (!gl.ok) return (
     <main className="container section"><h1>Robot Studio</h1>
@@ -77,62 +84,66 @@ export default function StudioPage() {
   return (
     <div className="studio" data-left={left} data-right={right}>
       <header className="studio-bar">
-        <Link to="/" className="brand-mini" aria-label="ROQIOT home"><img src={`${import.meta.env.BASE_URL}brand/roqiot-saturn.png`} alt="" width={28} height={22} /></Link>
-        <input className="name-input" aria-label="Design name" value={st.design.name} onChange={e => st.rename(e.target.value)} maxLength={80} />
-        <span className={`save-chip ${st.save}`} role="status" aria-live="polite">{SAVE_LABEL[st.save]}{st.save === 'failed' && <button className="link" onClick={() => void st.retrySync()}>Retry</button>}</span>
-        <div className="bar-group">
+        <Link to="/" className="brand-mini" aria-label="ROQIOT home"><img src={`${import.meta.env.BASE_URL}brand/roqiot-saturn.png`} alt="" width={34} height={27} /><span>Robot Studio</span></Link>
+        <div className="studio-document">
+          <input className="name-input" aria-label="Design name" value={st.design.name} onChange={e => st.rename(e.target.value)} maxLength={80} />
+          <span className={`save-chip ${st.save}`} role="status" aria-live="polite">{SAVE_LABEL[st.save]}{st.save === 'failed' && <button className="link" onClick={() => void st.retrySync()}>Retry</button>}</span>
+        </div>
+        <div className="bar-group studio-history">
           <button className="btn btn-sm" onClick={st.undo} disabled={!st.past.length} aria-label="Undo" title="Undo (Ctrl+Z)">↶</button>
           <button className="btn btn-sm" onClick={st.redo} disabled={!st.future.length} aria-label="Redo" title="Redo (Ctrl+Shift+Z)">↷</button>
         </div>
-        <div className="bar-group wide-only">
-          <select aria-label="Camera view" value={view.name} onChange={e => setView({ name: e.target.value as ViewName, nonce: view.nonce + 1 })}>
-            <option value="iso">Perspective view</option><option value="front">Front</option><option value="rear">Rear</option><option value="left">Left side</option><option value="right">Right side</option><option value="top">Top</option>
-          </select>
-          <button className={`btn btn-sm ${ortho ? 'on' : ''}`} aria-pressed={ortho} onClick={() => setOrtho(!ortho)}>{ortho ? 'Orthographic' : 'Perspective'}</button>
-          <button className={`btn btn-sm ${xray ? 'on' : ''}`} aria-pressed={xray} onClick={() => setXray(!xray)}>X-ray</button>
-          <select aria-label="Lighting" value={env} onChange={e => setEnv(e.target.value as EnvName)}><option value="studio">Studio light</option><option value="soft">Soft light</option><option value="warm">Warm light</option><option value="cool">Cool light</option></select>
-          <button className="btn btn-sm" onClick={() => setView({ name: 'iso', nonce: view.nonce + 1 })}>Fit model</button>
-        </div>
-        <div className="bar-group">
+        <div className="bar-group studio-actions">
           <button className="btn btn-sm" onClick={() => setDialog('open')}>Open</button>
-          <button className="btn btn-sm" onClick={() => setDialog('templates')}>Templates</button>
-          <button className="btn btn-sm" onClick={st.newBlank}>New</button>
+          <button className="btn btn-sm wide-only" onClick={() => setDialog('templates')}>Templates</button>
+          <button className="btn btn-sm wide-only" onClick={() => { st.newBlank(); setLibrary('parts'); afterOpening() }}>New</button>
           <button className="btn btn-sm wide-only" onClick={st.duplicate}>Duplicate</button>
           <ExportMenu api={api} />
-          <button className="btn btn-primary btn-sm" onClick={() => setDialog('quote')} disabled={!st.design.parts.length}>Request quotation</button>
+          <button className="btn btn-primary btn-sm" onClick={() => setDialog('quote')} disabled={!st.design.parts.length}>Request quote</button>
         </div>
       </header>
 
       <div className="studio-body">
-        <aside className="panel left" aria-label="Component library">
-          <button className="btn btn-sm studio-panel-close" onClick={() => setLeft(false)}>Close components</button>
-          <Library />
+        <aside className="panel left" aria-label="Platforms and components">
+          <div className="studio-panel-heading"><h2>Workspace</h2><button className="btn btn-sm studio-panel-close" onClick={() => setLeft(false)}>Close</button></div>
+          <div className="studio-switch" role="group" aria-label="Workspace library">
+            <button aria-pressed={library === 'platforms'} onClick={() => setLibrary('platforms')}>Platforms</button>
+            <button aria-pressed={library === 'parts'} onClick={() => setLibrary('parts')}>Components</button>
+          </div>
+          {library === 'platforms' ? <PlatformList onOpen={afterOpening} /> : <Library />}
+          <div className="workspace-links"><button className="link" onClick={() => setDialog('templates')}>All templates</button><Link to="/robots">Robot catalogue</Link><Link to="/contact?topic=business">Procurement enquiries</Link></div>
         </aside>
         <section className="viewport" onDragOver={e => e.preventDefault()} onDrop={onDrop} aria-label="3D workspace">
           <Viewport ref={api} design={st.design} selected={st.selected} armedDef={st.armedDef} hovered={hovered} view={view} ortho={ortho} env={env} xray={xray} quality={quality}
             onSelect={st.select} onHover={setHovered} onSocket={(partUid, socketId) => st.armedDef && st.add(st.armedDef, { partUid, socketId })} onQuality={setQuality} />
-          {!st.design.parts.length && <div className="empty-hint"><strong>Start with a body or choose a template</strong><span>Open Components to build a custom assembly.</span></div>}
+          {platform ? <div className="studio-stage-meta"><span>3D configuration</span><strong>{familyLabel} platform</strong></div> :
+            <div className="empty-hint"><strong>Choose a robot platform</strong><button className="btn btn-primary btn-sm" onClick={() => setDialog('templates')}>Explore templates</button></div>}
           {st.armedDef && <div className="armed-bar"><span>Tap a purple point to attach <b>{getPart(st.armedDef).name}</b></span><button className="btn btn-sm btn-primary" onClick={() => st.add(st.armedDef!)}>Auto-place</button><button className="btn btn-sm" onClick={() => st.arm(null)}>Cancel</button></div>}
           {st.message && <div className="toast" role="status" onClick={() => st.flash(null)}>{st.message}</div>}
-          <div className="mobile-toggles"><button className="btn btn-sm" onClick={() => { setLeft(!left); setRight(false) }}>Components</button><button className="btn btn-sm" onClick={() => { setRight(!right); setLeft(false) }}>Properties{errors ? ` · ${errors} ⚠` : ''}</button><button className="btn btn-sm" onClick={() => setView({ name: 'iso', nonce: view.nonce + 1 })}>Fit model</button></div>
-          <div className="quality-chip" title="Adaptive rendering quality">Render: {quality}</div>
+          <div className="mobile-toggles"><button className="btn btn-sm" onClick={() => { setLeft(!left); setRight(false) }}>Workspace</button><button className="btn btn-sm" onClick={() => { setRight(!right); setLeft(false) }}>Configure</button></div>
+          <div className="studio-camera" aria-label="3D view controls">
+            <select aria-label="Camera view" value={view.name} onChange={e => setView({ name: e.target.value as ViewName, nonce: view.nonce + 1 })}>
+              <option value="iso">Orbit</option><option value="front">Front</option><option value="rear">Rear</option><option value="left">Left</option><option value="right">Right</option><option value="top">Top</option>
+            </select>
+            <button className="btn btn-sm" onClick={fitView}>Fit</button>
+            <button className="btn btn-sm wide-only" aria-pressed={ortho} onClick={() => setOrtho(!ortho)}>Ortho</button>
+            <button className="btn btn-sm" aria-pressed={xray} onClick={() => setXray(!xray)}>X-ray</button>
+            <select className="wide-only" aria-label="Lighting" value={env} onChange={e => setEnv(e.target.value as EnvName)}><option value="studio">Studio light</option><option value="soft">Soft light</option><option value="warm">Warm light</option><option value="cool">Cool light</option></select>
+          </div>
         </section>
         <aside className="panel right" aria-label="Properties">
-          <button className="btn btn-sm studio-panel-close" onClick={() => setRight(false)}>Close properties</button>
-          <div className="tabs" role="tablist">
-            {(['design', 'part', 'check'] as const).map(t => <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{t === 'design' ? 'Design' : t === 'part' ? 'Part' : `Check${errors ? ` (${errors})` : ''}`}</button>)}
+          <div className="studio-panel-heading"><h2>Configuration</h2><button className="btn btn-sm studio-panel-close" onClick={() => setRight(false)}>Close</button></div>
+          <div className="studio-switch studio-inspector" role="tablist" aria-label="Configuration sections">
+            {(['design', 'part', 'check'] as const).map(t => <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}>{t === 'design' ? 'Design' : t === 'part' ? 'Part' : `Review${errors ? ` (${errors})` : ''}`}</button>)}
           </div>
           {tab === 'design' && <DesignPanel />}
           {tab === 'part' && (sel ? <PartPanel part={sel} /> : <p className="muted pad">Select a part in the viewport or the assembly list.</p>)}
-          {tab === 'check' && <CheckPanel issues={issues} totals={totals} />}
+          {tab === 'check' && <CheckPanel issues={issues} totals={totals} onQuote={() => setDialog('quote')} />}
         </aside>
       </div>
       {dialog === 'quote' && <QuotationDialog onClose={() => setDialog(null)} />}
       {dialog === 'open' && <OpenDialog onClose={() => setDialog(null)} onVersions={() => setDialog('versions')} />}
-      {dialog === 'templates' && <TemplatesDialog onClose={() => setDialog(null)} onOpen={() => {
-        setDialog(null); setLeft(false); setRight(false); setTab('design')
-        setView(current => ({ name: 'iso', nonce: current.nonce + 1 }))
-      }} />}
+      {dialog === 'templates' && <TemplatesDialog onClose={() => setDialog(null)} onOpen={() => { setDialog(null); afterOpening() }} />}
       {dialog === 'versions' && <VersionsDialog onClose={() => setDialog(null)} />}
       {st.conflict && <ConflictDialog />}
     </div>
@@ -192,12 +203,47 @@ function Library() {
   )
 }
 
+const FINISHES: { label: string; values: Pick<Design['global'], 'bodyColor' | 'accentColor' | 'finish' | 'material'> }[] = [
+  { label: 'Ceramic white', values: { bodyColor: '#D9DCE6', accentColor: '#9100EA', finish: 'satin', material: 'ceramic' } },
+  { label: 'Graphite', values: { bodyColor: '#333949', accentColor: '#8065F0', finish: 'matte', material: 'carbon' } },
+  { label: 'Brushed alloy', values: { bodyColor: '#8A92A6', accentColor: '#F2A33A', finish: 'brushed', material: 'aluminium' } },
+]
+
 function DesignPanel() {
   const st = useStudio(); const d = st.design; const g = d.global
-  const tree = (parent: string | null, depth = 0): React.ReactNode => children(d, parent).map(p => (
-    <li key={p.uid} style={{ paddingInlineStart: depth * 12 }}><button className={`tree-item ${st.selected === p.uid ? 'on' : ''}`} onClick={() => st.select(p.uid)}>{getPart(p.defId).name}{p.socketId ? <small> · {p.socketId}</small> : null}</button>{tree(p.uid, depth + 1) && <ul className="plain">{tree(p.uid, depth + 1)}</ul>}</li>))
+  const isH1 = rootPart(d)?.defId === 'h1-torso'
+  const hands = isH1 ? d.parts.filter(part => part.socketId === 'wrist' && getPart(part.defId).category === 'hand') : []
+  const renderTree = (parent: string | null): React.ReactElement[] => children(d, parent).map(part => {
+    const nested = renderTree(part.uid)
+    return <li key={part.uid}><button className={`tree-item ${st.selected === part.uid ? 'on' : ''}`} onClick={() => st.select(part.uid)}>
+      {getPart(part.defId).name}{part.socketId ? <small> · {part.socketId}</small> : null}
+    </button>{nested.length > 0 && <ul className="plain">{nested}</ul>}</li>
+  })
   return (
     <div className="pad stack">
+      {d.parts.length > 0 && <div className="studio-summary"><span>Mobility</span><strong>{mobilityOf(d)}</strong><span>Components</span><strong>{d.parts.length}</strong></div>}
+      <section className="studio-config-section">
+        <h3>Exterior finish</h3>
+        <div className="studio-finish-grid" role="group" aria-label="Exterior finish presets">
+          {FINISHES.map(({ label, values }) => (
+            <button key={label} aria-pressed={Object.entries(values).every(([key, value]) => g[key as keyof typeof values] === value)}
+              onClick={() => st.setGlobal(values)}>
+              <span style={{ background: values.bodyColor }} aria-hidden="true" />{label}
+            </button>
+          ))}
+        </div>
+      </section>
+      {hands.length > 0 && <section className="studio-config-section">
+        <h3>End effectors</h3>
+        <div className="studio-finish-grid end-effectors" role="group" aria-label="End effector options">
+          {[['h1-hand', 'Five-finger hands'], ['hand-gripper', 'Parallel grippers']].map(([id, label]) => (
+            <button key={id} aria-pressed={hands.every(hand => hand.defId === id)}
+              onClick={() => st.replaceGroup(hands.map(hand => hand.uid), id)}>{label}</button>
+          ))}
+        </div>
+      </section>}
+      <details className="studio-detail"><summary>Advanced appearance</summary>
+      <div className="stack">
       <label className="field"><span>Robot family</span><select value={d.family} onChange={e => st.setFamily(e.target.value)}>{FAMILIES.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
       <ColorField label="Body colour" value={g.bodyColor} onChange={c => st.setGlobal({ bodyColor: c }, 'body')} />
       <ColorField label="Accent colour" value={g.accentColor} onChange={c => st.setGlobal({ accentColor: c }, 'accent')} />
@@ -205,13 +251,15 @@ function DesignPanel() {
         <label className="field"><span>Material</span><select value={g.material} onChange={e => st.setGlobal({ material: e.target.value as MaterialKind })}>{['plastic', 'aluminium', 'carbon', 'rubber', 'ceramic'].map(m => <option key={m}>{m}</option>)}</select></label>
         <label className="field"><span>Finish</span><select value={g.finish} onChange={e => st.setGlobal({ finish: e.target.value as Finish })}>{['matte', 'satin', 'gloss', 'brushed'].map(m => <option key={m}>{m}</option>)}</select></label>
       </div>
-      <label className="field"><span>Face display appearance</span><select value={g.face} onChange={e => st.setGlobal({ face: e.target.value as FaceKind })}>{['eyes', 'visor', 'dots', 'smile', 'wave', 'off'].map(m => <option key={m}>{m}</option>)}</select></label>
-      <fieldset className="field"><legend>Supported software capabilities</legend>
+      {d.parts.some(part => getPart(part.defId).category === 'display') && <label className="field"><span>Face display appearance</span><select value={g.face} onChange={e => st.setGlobal({ face: e.target.value as FaceKind })}>{['eyes', 'visor', 'dots', 'smile', 'wave', 'off'].map(m => <option key={m}>{m}</option>)}</select></label>}
+      </div></details>
+      <details className="studio-detail"><summary>Software requirements</summary>
+      <fieldset className="field"><legend>Capabilities requested for review</legend>
         {CAPABILITIES.map(c => <label key={c.id} className="check"><input type="checkbox" checked={g.capabilities.includes(c.id)} onChange={e => st.setGlobal({ capabilities: e.target.checked ? [...g.capabilities, c.id] : g.capabilities.filter(x => x !== c.id) })} /><span>{c.name}<small>{c.note}</small></span></label>)}
-      </fieldset>
-      <p className="small">Mobility system: <strong>{mobilityOf(d)}</strong></p>
-      <h4>Assembly</h4>
-      <ul className="plain tree">{tree(null)}{!d.parts.length && <li className="muted small">Empty</li>}</ul>
+      </fieldset></details>
+      <details className="studio-detail"><summary>Assembly tree</summary>
+      <ul className="plain tree">{renderTree(null)}{!d.parts.length && <li className="muted small">Empty</li>}</ul>
+      </details>
     </div>
   )
 }
@@ -261,16 +309,17 @@ function PartPanel({ part }: { part: PlacedPart }) {
   )
 }
 
-function CheckPanel({ issues, totals }: { issues: ReturnType<typeof validateDesign>; totals: ReturnType<typeof computeTotals> }) {
+function CheckPanel({ issues, totals, onQuote }: { issues: ReturnType<typeof validateDesign>; totals: ReturnType<typeof computeTotals>; onQuote: () => void }) {
   const st = useStudio()
   return (
     <div className="pad stack">
-      <h3>Compatibility</h3>
+      <h3>Assembly checks</h3>
       {issues.length === 0 ? <p className="notice ok">No issues detected.</p> : <ul className="plain">{issues.map((i, k) => <li key={k} className={`issue ${i.severity}`}><button className="link" onClick={() => i.partUid && st.select(i.partUid)}>{i.message}</button></li>)}</ul>}
       <h3>Totals</h3>
       <dl className="specs"><dt>Components</dt><dd>{totals.partCount}</dd><dt>Weight</dt><dd>{totals.weightG === null ? 'Pending verification' : `${totals.weightG} g`}</dd><dt>Power</dt><dd>{totals.powerW === null ? 'Pending verification' : `${totals.powerW} W`}</dd><dt>Dimensions</dt><dd>Pending verification</dd></dl>
       <p className="small muted">{totals.note}</p>
       <p className="notice small">{ENGINEERING_NOTICE}</p>
+      <button className="btn btn-primary" onClick={onQuote} disabled={!totals.partCount}>Request engineering quotation</button>
     </div>
   )
 }

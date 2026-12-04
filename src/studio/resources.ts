@@ -12,19 +12,44 @@ export const QUALITY = {
 // ── Geometry cache: one BufferGeometry per (shape,size,lod) shared by all instances ──
 const geoCache = new Map<string, THREE.BufferGeometry>()
 
+/** Interpolate the shell profile without overshooting the radii of adjacent sections. */
+function smoothSections(sections: number[], steps: number): number[][] {
+  const rings = Array.from({ length: sections.length / 4 }, (_, i) => sections.slice(i * 4, i * 4 + 4))
+  const slope = (i: number, axis: number) => (rings[i + 1][axis] - rings[i][axis]) / (rings[i + 1][0] - rings[i][0])
+  const tangent = (i: number, axis: number) => {
+    if (i === 0) return slope(i, axis)
+    if (i === rings.length - 1) return slope(i - 1, axis)
+    const left = slope(i - 1, axis)
+    const right = slope(i, axis)
+    return left * right > 0 ? 2 * left * right / (left + right) : 0
+  }
+  return rings.slice(0, -1).flatMap((start, i) => {
+    const end = rings[i + 1]
+    const span = end[0] - start[0]
+    return Array.from({ length: steps }, (_, step) => {
+      const t = step / steps
+      const from = (1 + 2 * t) * (1 - t) ** 2
+      const to = t * t * (3 - 2 * t)
+      return [start[0] + t * span, ...[1, 2, 3].map(axis => (
+        from * start[axis] + to * end[axis]
+        + span * t * (1 - t) * ((1 - t) * tangent(i, axis) - t * tangent(i + 1, axis))
+      ))]
+    })
+  }).concat([rings[rings.length - 1]])
+}
+
 /** Elliptical sections described bottom to top as [height, half-width, half-depth, depth offset]. */
 function shellGeometry(sections: number[], segments: number): THREE.BufferGeometry {
   const positions: number[] = []
   const indices: number[] = []
-  const rings = sections.length / 4
-  for (let ring = 0; ring < rings; ring++) {
-    const [y, xRadius, zRadius, zOffset] = sections.slice(ring * 4, ring * 4 + 4)
+  const rings = smoothSections(sections, segments >= 32 ? 4 : 2)
+  for (const [y, xRadius, zRadius, zOffset] of rings) {
     for (let i = 0; i < segments; i++) {
       const angle = i / segments * Math.PI * 2
       positions.push(xRadius * Math.cos(angle), y, zOffset + zRadius * Math.sin(angle))
     }
   }
-  for (let ring = 0; ring < rings - 1; ring++) {
+  for (let ring = 0; ring < rings.length - 1; ring++) {
     for (let i = 0; i < segments; i++) {
       const a = ring * segments + i
       const b = ring * segments + (i + 1) % segments
@@ -32,11 +57,11 @@ function shellGeometry(sections: number[], segments: number): THREE.BufferGeomet
     }
   }
   const bottom = positions.length / 3
-  const last = (rings - 1) * 4
+  const last = sections.length - 4
   positions.push(0, sections[0], sections[3], 0, sections[last], sections[last + 3])
   for (let i = 0; i < segments; i++) {
     const next = (i + 1) % segments
-    const top = (rings - 1) * segments
+    const top = (rings.length - 1) * segments
     indices.push(bottom, i, next, bottom + 1, top + next, top + i)
   }
   const geometry = new THREE.BufferGeometry()
@@ -55,7 +80,7 @@ export function geometryFor(p: Primitive, q: Quality): THREE.BufferGeometry {
     switch (p.shape) {
       case 'box': g = new THREE.BoxGeometry(s[0], s[1], s[2]); break
       case 'rounded': g = new RoundedBoxGeometry(s[0], s[1], s[2], Math.max(1, Math.floor(seg / 9)), s[3]); break
-      case 'shell': g = shellGeometry(s, seg); break
+      case 'shell': g = shellGeometry(s, seg >= 32 ? 48 : seg); break
       case 'cylinder': g = new THREE.CylinderGeometry(s[0], s[1], s[2], seg); break
       case 'sphere': g = new THREE.SphereGeometry(s[0], seg, Math.max(8, seg / 2)); break
       case 'capsule': g = new THREE.CapsuleGeometry(s[0], s[1], Math.max(4, seg / 4), seg); break

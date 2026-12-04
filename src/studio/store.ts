@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { addPart, duplicateDesign, newDesign, removePart, replacePart, updatePart, isValidDesign, type PartPatch } from './design'
+import { addPart, duplicateDesign, newDesign, removePart, replaceParts, updatePart, isValidDesign, type PartPatch } from './design'
 import { loadCurrentLocal, saveLocal, syncCloud, forceOverwrite, type SyncResult } from './persistence'
 import type { Design, DesignGlobal } from './types'
 
@@ -26,6 +26,7 @@ interface StudioState {
   add: (defId: string, target?: { partUid: string; socketId: string }) => boolean
   remove: (id: string) => void
   replace: (id: string, defId: string) => boolean
+  replaceGroup: (ids: string[], defId: string) => boolean
   patchPart: (id: string, patch: PartPatch, coalesce?: string, mirror?: boolean) => void
   setGlobal: (patch: Partial<DesignGlobal>, coalesce?: string) => void
   rename: (name: string) => void
@@ -108,8 +109,9 @@ export const useStudio = create<StudioState>((set, get) => {
       commit(r.design); set({ selected: r.uid, armedDef: null, message: null }); return true
     },
     remove: id => { commit(removePart(get().design, id)); set({ selected: null }) },
-    replace: (id, defId) => {
-      const r = replacePart(get().design, id, defId)
+    replace: (id, defId) => get().replaceGroup([id], defId),
+    replaceGroup: (ids, defId) => {
+      const r = replaceParts(get().design, ids, defId)
       if (!r.ok) { set({ message: r.error }); return false }
       commit(r.design); set({ message: null }); return true
     },

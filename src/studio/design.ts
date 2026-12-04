@@ -145,6 +145,7 @@ export function replacePart(d: Design, id: string, newDefId: string): EditResult
     const sock = getPart(par.defId).sockets.find(s => s.id === old.socketId)
     if (sock && !nd.attach.includes(sock.type)) return { ok: false, error: `${nd.name} cannot attach to this point.` }
   }
+  const affected = new Set(descendants(d, id))
   const keep = new Set<string>([id]); const stack = [id]
   while (stack.length) {
     const cur = stack.pop()!
@@ -155,8 +156,22 @@ export function replacePart(d: Design, id: string, newDefId: string): EditResult
       if (s && getPart(c.defId).attach.includes(s.type)) { keep.add(c.uid); stack.push(c.uid) }
     }
   }
-  const parts = d.parts.filter(p => keep.has(p.uid)).map(p => (p.uid === id ? { ...p, defId: newDefId, scale: clampScale(nd, p.scale) } : p))
+  const parts = d.parts.filter(p => !affected.has(p.uid) || keep.has(p.uid)).map(p =>
+    p.uid === id ? { ...p, defId: newDefId, scale: clampScale(nd, p.scale) } : p,
+  )
   return { ok: true, design: touch({ ...d, parts }), uid: id }
+}
+
+/** Replace compatible parts as one operation, so a two-sided option is one undo step. */
+export function replaceParts(d: Design, ids: string[], defId: string): EditResult {
+  if (!ids.length) return { ok: false, error: 'No matching components in this design.' }
+  let next = d
+  for (const id of ids) {
+    const result = replacePart(next, id, defId)
+    if (!result.ok) return result
+    next = result.design
+  }
+  return { ok: true, design: next, uid: ids[0] }
 }
 
 export const clampScale = (def: { scaleRange: [number, number] }, s: Vec3): Vec3 =>

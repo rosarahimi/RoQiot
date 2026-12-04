@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import { addPart, newDesign, removePart, replacePart, rootPart, compatibleSockets, isValidDesign, duplicateDesign, mobilityOf, updatePart, geometryScale, oppositePart, worldMatrices } from '../studio/design'
+import { addPart, newDesign, removePart, replacePart, replaceParts, rootPart, compatibleSockets, isValidDesign, duplicateDesign, mobilityOf, updatePart, geometryScale, oppositePart, worldMatrices } from '../studio/design'
 import { validateDesign, computeTotals, hasBlockingErrors } from '../studio/compat'
 import { buildTemplate, TEMPLATE_IDS } from '../studio/templates'
 import { PARTS } from '../studio/registry'
@@ -40,7 +40,17 @@ describe('assembly & snapping', () => {
     d = ok(addPart(d, 'display-face', { partUid: head.uid, socketId: 'face' })).design
     const r = ok(replacePart(d, head.uid, 'head-box'))
     expect(r.design.parts.map(p => p.defId)).toContain('display-face')
+    expect(r.design.parts).toHaveLength(d.parts.length)
+    expect(isValidDesign(r.design)).toBe(true)
     expect(replacePart(d, head.uid, 'wheel-std').ok).toBe(false)
+  })
+  it('swaps both hands without dropping any other part of the H1 assembly', () => {
+    const design = buildTemplate('humanoid')!
+    const hands = design.parts.filter(part => part.defId === 'h1-hand').map(part => part.uid)
+    const next = ok(replaceParts(design, hands, 'hand-gripper')).design
+    expect(next.parts.map(part => part.uid)).toEqual(design.parts.map(part => part.uid))
+    expect(next.parts.filter(part => part.defId === 'hand-gripper')).toHaveLength(2)
+    expect(hasBlockingErrors(validateDesign(next))).toBe(false)
   })
   it('clamps scale to engineering limits', () => {
     let d = ok(addPart(newDesign(), 'body-capsule')).design

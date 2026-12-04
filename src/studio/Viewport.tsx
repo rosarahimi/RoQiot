@@ -185,8 +185,7 @@ export const Viewport = forwardRef<ViewportApi, Props>(function Viewport(p, apiR
         <mesh rotation-x={-Math.PI / 2} position={[0, -0.002, 0]} receiveShadow>
           <circleGeometry args={[9, 64]} /><shadowMaterial opacity={0.16} />
         </mesh>
-        <mesh rotation-x={-Math.PI / 2} position={[0, 0.001, 0]}><ringGeometry args={[2.95, 3, 128]} /><meshBasicMaterial color="#9100EA" transparent opacity={0.25} /></mesh>
-        <mesh rotation-x={-Math.PI / 2} position={[0, 0.001, 0]}><ringGeometry args={[4.45, 4.47, 128]} /><meshBasicMaterial color="#4656F4" transparent opacity={0.18} /></mesh>
+        <mesh rotation-x={-Math.PI / 2} position={[0, 0.001, 0]}><ringGeometry args={[1.48, 1.49, 96]} /><meshBasicMaterial color="#BB9BFA" transparent opacity={0.31} /></mesh>
         <ContactShadows position={[0, 0.003, 0]} opacity={0.5} scale={14} blur={2.4} far={5} resolution={Q.contact} color="#2a1058" />
       </group>
     </Canvas>

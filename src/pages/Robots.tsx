@@ -16,7 +16,8 @@ export default function Robots() {
     .sort((a, b) => sort === 'name' ? a.name.localeCompare(b.name) : b.updated.localeCompare(a.updated))
   return (
     <div className="container section">
-      <h1>Robots</h1><p className="lead">Every entry is labelled so you can tell research subjects, prototypes and concepts from products genuinely available for sale.</p>
+      <h1>Robot catalogue</h1><p className="lead">Review robot platforms by category and availability, or contact ROQIOT about sourcing for your application.</p>
+      <p><Link className="btn" to="/contact?topic=business">Discuss procurement</Link></p>
       <div className="filters" role="search">
         <input type="search" placeholder="Search robots" aria-label="Search robots" value={q} onChange={e => setQ(e.target.value)} />
         <select aria-label="Category" value={cat} onChange={e => set('category', e.target.value)}><option value="all">All categories</option>{CATEGORIES.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
